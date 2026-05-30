@@ -450,6 +450,19 @@ class FullscreenOverlay(QWidget):
                     painter.drawEllipse(QPointF(psx, psy), 5, 5)
                     painter.setFont(self._font_small)
                     painter.drawText(QPointF(psx + 7, psy + 3), "Portal")
+            elif pu.unit_type == 1:
+                # 보스/몬스터 preset: 큰 주황 삼각 + 라벨
+                s = 6
+                painter.setPen(QPen(C.UNIQUE, 2.5))
+                painter.setBrush(QBrush(QColor(255, 170, 0, 220)))
+                tri = QPainterPath()
+                tri.moveTo(psx, psy - s)
+                tri.lineTo(psx - s, psy + s * 0.6)
+                tri.lineTo(psx + s, psy + s * 0.6)
+                tri.closeSubpath()
+                painter.drawPath(tri)
+                painter.setFont(self._font_small)
+                painter.drawText(QPointF(psx + s + 2, psy + 3), "Boss")
 
         # 플레이어 위치 (밝은 십자)
         ppx, ppy = m2s(px, py)
