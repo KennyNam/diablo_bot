@@ -207,11 +207,23 @@ class MapObjectInfo:
 
 
 @dataclass
-class ExitInfo:
-    """Area 경계에서 감지된 출구."""
-    x: int = 0   # 서브타일 좌표 (출구 중심)
+class PresetUnitInfo:
+    """Room2에서 읽은 고정 오브젝트 (방문 안 한 방 포함)."""
+    x: int = 0       # 월드 서브타일 좌표
     y: int = 0
-    target_area: int = 0
+    txt_file_no: int = 0
+    unit_type: int = 0   # 1=monster, 2=object, 5=tile/warp
+    area_id: int = 0
+
+# PresetUnit 오프셋 (0x30 bytes per node)
+PRESET_TXT = 0x04       # uint32
+PRESET_POS_X = 0x08     # uint32 (방 내 상대좌표)
+PRESET_NEXT = 0x10      # uint64
+PRESET_TYPE = 0x20      # uint32
+PRESET_POS_Y = 0x24     # uint32
+
+# type=5 → 타일/출구 워프
+PRESET_TYPE_TILE = 5
 
 
 @dataclass
@@ -279,7 +291,7 @@ class D2RMemoryReader:
         self._monsters: list[MapMonsterInfo] = []
         self._objects: list[MapObjectInfo] = []
         self._rooms: list[RoomInfo] = []
-        self._exits: list[ExitInfo] = []
+        self._preset_units: list[PresetUnitInfo] = []
         self._ui_state = UIState()
         self._player_act_ptr: int = 0
 
@@ -304,8 +316,8 @@ class D2RMemoryReader:
         return self._rooms
 
     @property
-    def exits(self) -> list[ExitInfo]:
-        return self._exits
+    def preset_units(self) -> list[PresetUnitInfo]:
+        return self._preset_units
 
     @property
     def ui_state(self) -> UIState:
@@ -687,16 +699,14 @@ class D2RMemoryReader:
         )
 
     def _read_rooms(self):
-        """Act → Room1 체인을 순회하여 전체 방 구조 + 출구 감지."""
+        """Act → Room1 → Room2 체인 순회: 방 구조 + PresetUnit 읽기."""
         self._rooms.clear()
-        self._exits.clear()
+        self._preset_units.clear()
         if not self._player_act_ptr:
             return
 
-        # 1단계: 모든 Room 수집 (room1_addr → (room_info, room2_addr))
         room1 = self._read_uint64(self._player_act_ptr + ACT_ROOM1_PTR)
         visited = set()
-        room1_to_info: dict[int, tuple[RoomInfo, int]] = {}  # room1_addr → (info, room2_addr)
 
         while room1 and room1 not in visited and len(visited) < 500:
             visited.add(room1)
@@ -711,34 +721,28 @@ class D2RMemoryReader:
                 if level:
                     area = self._read_uint32(level + LEVEL_ID) or 0
                 if rx and ry and rw and rh:
-                    info = RoomInfo(x=rx, y=ry, w=rw, h=rh, area_id=area)
-                    self._rooms.append(info)
-                    room1_to_info[room1] = (info, room2)
-            room1 = self._read_uint64(room1 + ROOM1_NEXT_PTR)
+                    self._rooms.append(RoomInfo(x=rx, y=ry, w=rw, h=rh, area_id=area))
 
-        # 2단계: 인접 방 비교 → Area가 다르면 출구
-        player_area = self._player.area_id
-        exit_targets: set[int] = set()
-        for r1_addr, (info, r2_addr) in room1_to_info.items():
-            if info.area_id != player_area:
-                continue
-            # Room1.roomsNearListPtr (0x00), roomsNear count (0x40)
-            near_list = self._read_uint64(r1_addr + ROOM1_ROOMS_NEAR_PTR)
-            near_count = self._read_uint32(r1_addr + ROOM1_ROOMS_NEAR)
-            if not near_list or not near_count:
-                continue
-            near_count = min(near_count, 20)
-            for j in range(near_count):
-                near_r1 = self._read_uint64(near_list + j * 8)
-                if near_r1 and near_r1 in room1_to_info:
-                    near_info, _ = room1_to_info[near_r1]
-                    if near_info.area_id != player_area and near_info.area_id != 0:
-                        if near_info.area_id not in exit_targets:
-                            exit_targets.add(near_info.area_id)
-                            # 출구 위치 = 두 방의 경계 중심
-                            ex = (info.world_x + info.world_w // 2 + near_info.world_x + near_info.world_w // 2) // 2
-                            ey = (info.world_y + info.world_h // 2 + near_info.world_y + near_info.world_h // 2) // 2
-                            self._exits.append(ExitInfo(x=ex, y=ey, target_area=near_info.area_id))
+                    # PresetUnit 링크드 리스트 읽기
+                    preset = self._read_uint64(room2 + 0x98)
+                    pu_visited = set()
+                    while preset and preset not in pu_visited and len(pu_visited) < 50:
+                        pu_visited.add(preset)
+                        txt = self._read_uint32(preset + PRESET_TXT)
+                        px = self._read_uint32(preset + PRESET_POS_X)
+                        py = self._read_uint32(preset + PRESET_POS_Y)
+                        pu_type = self._read_uint32(preset + PRESET_TYPE)
+                        if txt is not None and px is not None and py is not None:
+                            world_x = rx * 5 + px
+                            world_y = ry * 5 + py
+                            self._preset_units.append(PresetUnitInfo(
+                                x=world_x, y=world_y,
+                                txt_file_no=txt, unit_type=pu_type or 0,
+                                area_id=area,
+                            ))
+                        preset = self._read_uint64(preset + PRESET_NEXT)
+
+            room1 = self._read_uint64(room1 + ROOM1_NEXT_PTR)
 
     def _read_room_units(self):
         """모든 Room1의 unit 리스트를 읽어서 먼 방의 유닛도 수집."""

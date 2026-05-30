@@ -25,7 +25,8 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo
+from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo, PRESET_TYPE_TILE
+from src.maphack.area_data import classify_object
 from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS
 
 
@@ -139,8 +140,13 @@ class FullscreenOverlay(QWidget):
             painter.end()
             return
 
-        # 레이어: 방 → 오브젝트 → 몬스터 → 플레이어
+        # 레이어: 방 → preset → 오브젝트 → 몬스터 → 플레이어
         self._draw_rooms(painter, p.x, p.y, p.area_id)
+
+        # PresetUnit (원거리 오브젝트 + 출구/워프)
+        for pu in self._reader.preset_units:
+            if pu.area_id == p.area_id:
+                self._draw_preset(painter, pu, p.x, p.y)
 
         for obj in self._reader.objects:
             self._draw_object(painter, obj, p.x, p.y)
@@ -235,6 +241,29 @@ class FullscreenOverlay(QWidget):
             painter.setPen(QPen(QColor(180, 0, 0), 1))
             painter.setBrush(QBrush(C.MONSTER))
             painter.drawEllipse(QPointF(sx, sy), s, s)
+
+    # ── PresetUnit (원거리 + 출구) ──────────────
+
+    def _draw_preset(self, painter: QPainter, pu, px: int, py: int):
+        from src.maphack.memory_reader import PRESET_TYPE_TILE
+        sx, sy = self._g2s(pu.x, pu.y, px, py)
+        if not self._on_screen(sx, sy, margin=2000):
+            return
+
+        if pu.unit_type == PRESET_TYPE_TILE:
+            # 출구/워프 타일: 큰 노란 다이아몬드
+            self._draw_diamond(painter, sx, sy, 10, C.EXIT, f"Exit(t{pu.txt_file_no})")
+        elif pu.unit_type == 2:
+            # 오브젝트 preset: 하늘색 사각
+            cat = classify_object(pu.txt_file_no)
+            if cat == "waypoint":
+                self._draw_diamond(painter, sx, sy, 9, C.WAYPOINT, "WP")
+            elif cat == "shrine":
+                self._draw_star(painter, sx, sy, 6, C.SHRINE, "")
+            elif cat == "chest":
+                self._draw_square(painter, sx, sy, 5, C.CHEST)
+            elif cat == "portal":
+                self._draw_circle(painter, sx, sy, 7, C.PORTAL, "")
 
     # ── 오브젝트 ──────────────────────────────
 
@@ -332,19 +361,35 @@ class FullscreenOverlay(QWidget):
                 painter.setBrush(QBrush(color))
                 painter.drawEllipse(QPointF(msx, msy), 2, 2)
 
-        # 오브젝트 중 중요한 것만 미니맵에
-        for o in self._reader.objects:
-            cat = o.category
-            if cat == "other":
+        # PresetUnit (출구/워프 = 노란 다이아, 기타 = 작은 점)
+        for pu in self._reader.preset_units:
+            if pu.area_id != player_area:
                 continue
-            osx, osy = m2s(o.x, o.y)
-            if mm_x <= osx <= mm_x + mm_size and mm_y <= osy <= mm_y + mm_size:
-                colors = {"waypoint": C.WAYPOINT, "portal": C.PORTAL,
-                          "shrine": C.SHRINE, "chest": C.CHEST}
-                color = colors.get(cat, C.OBJECT)
-                painter.setPen(QPen(color, 1.5))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(QRectF(osx - 2, osy - 2, 4, 4))
+            psx, psy = m2s(pu.x, pu.y)
+            if not (mm_x <= psx <= mm_x + mm_size and mm_y <= psy <= mm_y + mm_size):
+                continue
+            if pu.unit_type == PRESET_TYPE_TILE:
+                # 출구: 노란 다이아몬드
+                s = 4
+                painter.setPen(QPen(C.EXIT, 2))
+                painter.setBrush(QBrush(QColor(255, 255, 0, 180)))
+                path = QPainterPath()
+                path.moveTo(psx, psy - s)
+                path.lineTo(psx + s, psy)
+                path.lineTo(psx, psy + s)
+                path.lineTo(psx - s, psy)
+                path.closeSubpath()
+                painter.drawPath(path)
+            elif pu.unit_type == 2:
+                cat = classify_object(pu.txt_file_no)
+                if cat == "waypoint":
+                    painter.setPen(QPen(C.WAYPOINT, 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRect(QRectF(psx - 3, psy - 3, 6, 6))
+                elif cat != "other":
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QBrush(QColor(150, 150, 150, 120)))
+                    painter.drawEllipse(QPointF(psx, psy), 2, 2)
 
         # 플레이어 위치 (밝은 십자)
         ppx, ppy = m2s(px, py)
