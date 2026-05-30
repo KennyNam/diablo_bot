@@ -4,7 +4,7 @@ from loguru import logger
 
 
 # Minimap region on 1920x1080 screen (top-right corner)
-MINIMAP_REGION = (1570, 10, 340, 230)
+MINIMAP_REGION = (1580, 0, 340, 230)
 
 
 class MinimapAnalyzer:

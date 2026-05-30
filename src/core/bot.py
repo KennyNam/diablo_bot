@@ -59,6 +59,12 @@ class Bot:
     def start(self):
         logger.info("Bot starting...")
         self._running = True
+
+        # 게임 창 포커스 + 오버레이 맵 활성화
+        self._controller.focus_game_window()
+        self._controller.ensure_overlay_map(self._screen)
+        self._character.pre_buff()
+
         self._state_machine.transition(BotState.IN_TOWN)
 
         try:
@@ -194,6 +200,9 @@ class Bot:
         if self._matcher.match_template(frame, "loading_screen"):
             time.sleep(0.5)
         else:
+            # 새 게임 진입 후 오버레이 맵 재활성화 + 프리버프
+            self._controller.ensure_overlay_map(self._screen)
+            self._character.pre_buff()
             self._state_machine.transition(BotState.IN_TOWN)
 
     def _cleanup(self):

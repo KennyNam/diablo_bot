@@ -5,7 +5,7 @@ game:
     width: 1920
     height: 1080
   window_title: "Diablo II: Resurrected"
-  language: "en"
+  language: "ko"
 
 bot:
   hotkey_stop: "f12"
