@@ -158,6 +158,7 @@ class PlayerInfo:
     area_id: int = 0
     difficulty: int = 0  # 0=normal, 1=nightmare, 2=hell
     map_seed: int = 0
+    real_tomb_area: int = 0  # 듀리엘이 있는 진짜 무덤 Area ID
 
 
 @dataclass
@@ -649,100 +650,118 @@ class D2RMemoryReader:
             self._on_object_unit,
         )
 
-        # 2) Room unit 리스트 (먼 방 유닛)
-        self._read_room_units()
+        # Room unit 리스트는 불안정하여 비활성화 (PresetUnit으로 대체)
+        # self._read_room_units()
 
     def _read_player_unit(self):
-        def on_player(addr):
+        """act_ptr이 있는 진짜 플레이어 유닛을 찾음 (이전 세션 유닛 무시)."""
+        best_addr = 0
+
+        def find_active(addr):
+            nonlocal best_addr
             unit_type = self._read_uint32(addr + UNIT_TYPE)
             if unit_type != 0:
                 return
-
             act_ptr = self._read_uint64(addr + UNIT_ACT_PTR)
-            path_ptr = self._read_uint64(addr + UNIT_PATH_PTR)
             inv_ptr = self._read_uint64(addr + UNIT_INVENTORY_PTR)
-
-            # 인벤토리가 있으면 유효한 플레이어 (act_ptr은 로비에서 0일 수 있음)
             if not inv_ptr:
                 return
-
-            # Player name from PlayerData
-            union_ptr = self._read_uint64(addr + UNIT_UNION_PTR)
-            if union_ptr:
-                self._player.name = self._read_string(union_ptr, 16)
-
-            # Position
-            if path_ptr:
-                self._player.x = self._read_uint16(path_ptr + PATH_POS_X) or 0
-                self._player.y = self._read_uint16(path_ptr + PATH_POS_Y) or 0
-
-                # Room → Level chain
-                room1_ptr = self._read_uint64(path_ptr + PATH_ROOM1_PTR)
-                if room1_ptr:
-                    room2_ptr = self._read_uint64(room1_ptr + ROOM1_ROOM2_PTR)
-                    if room2_ptr:
-                        level_ptr = self._read_uint64(room2_ptr + ROOM2_LEVEL_PTR)
-                        if level_ptr:
-                            self._player.area_id = self._read_uint32(level_ptr + LEVEL_ID) or 0
-
-            # Act & difficulty
+            # act_ptr이 있는 유닛 우선 (인게임 플레이어)
             if act_ptr:
-                self._player_act_ptr = act_ptr
-                self._player.act = self._read_uint32(act_ptr + ACT_ID) or 0
-                misc_ptr = self._read_uint64(act_ptr + ACT_MISC_PTR)
-                if misc_ptr:
-                    self._player.difficulty = self._read_uint8(misc_ptr + MISC_DIFFICULTY) or 0
+                best_addr = addr
 
         self._read_unit_hash_table(
             self._hash_table_addr + HASH_PLAYER_OFFSET,
-            on_player,
+            find_active,
         )
 
+        if not best_addr:
+            return
+
+        addr = best_addr
+        act_ptr = self._read_uint64(addr + UNIT_ACT_PTR)
+        path_ptr = self._read_uint64(addr + UNIT_PATH_PTR)
+
+        union_ptr = self._read_uint64(addr + UNIT_UNION_PTR)
+        if union_ptr:
+            self._player.name = self._read_string(union_ptr, 16)
+
+        if path_ptr:
+            self._player.x = self._read_uint16(path_ptr + PATH_POS_X) or 0
+            self._player.y = self._read_uint16(path_ptr + PATH_POS_Y) or 0
+
+            room1_ptr = self._read_uint64(path_ptr + PATH_ROOM1_PTR)
+            if room1_ptr:
+                room2_ptr = self._read_uint64(room1_ptr + ROOM1_ROOM2_PTR)
+                if room2_ptr:
+                    level_ptr = self._read_uint64(room2_ptr + ROOM2_LEVEL_PTR)
+                    if level_ptr:
+                        self._player.area_id = self._read_uint32(level_ptr + LEVEL_ID) or 0
+
+        if act_ptr:
+            self._player_act_ptr = act_ptr
+            self._player.act = self._read_uint32(act_ptr + ACT_ID) or 0
+            misc_ptr = self._read_uint64(act_ptr + ACT_MISC_PTR)
+            if misc_ptr:
+                self._player.difficulty = self._read_uint8(misc_ptr + MISC_DIFFICULTY) or 0
+                self._player.real_tomb_area = self._read_uint32(misc_ptr + MISC_REAL_TOMB) or 0
+
+    # Level 구조체: Room2 리스트 포인터
+    LEVEL_ROOM2_FIRST = 0x10  # uint64
+
     def _read_rooms(self):
-        """Act → Room1 → Room2 체인 순회: 방 구조 + PresetUnit 읽기."""
+        """Level → Room2 체인으로 전체 방 + PresetUnit 읽기."""
         self._rooms.clear()
         self._preset_units.clear()
         if not self._player_act_ptr:
             return
 
+        # 1) Room1 체인에서 Level 포인터 수집
+        levels_seen: set[int] = set()
         room1 = self._read_uint64(self._player_act_ptr + ACT_ROOM1_PTR)
-        visited = set()
+        r1_visited = set()
+        while room1 and room1 not in r1_visited and len(r1_visited) < 500:
+            r1_visited.add(room1)
+            r2 = self._read_uint64(room1 + ROOM1_ROOM2_PTR)
+            if r2:
+                level = self._read_uint64(r2 + ROOM2_LEVEL_PTR)
+                if level:
+                    levels_seen.add(level)
+            room1 = self._read_uint64(room1 + ROOM1_NEXT_PTR)
 
-        while room1 and room1 not in visited and len(visited) < 500:
-            visited.add(room1)
-            room2 = self._read_uint64(room1 + ROOM1_ROOM2_PTR)
-            if room2:
+        # 2) 각 Level에서 Room2 전체 체인 순회
+        r2_visited: set[int] = set()
+        for level in levels_seen:
+            area = self._read_uint32(level + LEVEL_ID) or 0
+            room2 = self._read_uint64(level + self.LEVEL_ROOM2_FIRST)
+            while room2 and room2 not in r2_visited and len(r2_visited) < 500:
+                r2_visited.add(room2)
                 rx = self._read_uint32(room2 + ROOM2_POS_X)
                 ry = self._read_uint32(room2 + ROOM2_POS_Y)
                 rw = self._read_uint32(room2 + ROOM2_SIZE_X)
                 rh = self._read_uint32(room2 + ROOM2_SIZE_Y)
-                area = 0
-                level = self._read_uint64(room2 + ROOM2_LEVEL_PTR)
-                if level:
-                    area = self._read_uint32(level + LEVEL_ID) or 0
                 if rx and ry and rw and rh:
                     self._rooms.append(RoomInfo(x=rx, y=ry, w=rw, h=rh, area_id=area))
+                    self._read_preset_units(room2, rx, ry, area)
+                room2 = self._read_uint64(room2 + ROOM2_NEXT_PTR)
 
-                    # PresetUnit 링크드 리스트 읽기
-                    preset = self._read_uint64(room2 + 0x98)
-                    pu_visited = set()
-                    while preset and preset not in pu_visited and len(pu_visited) < 50:
-                        pu_visited.add(preset)
-                        txt = self._read_uint32(preset + PRESET_TXT)
-                        px = self._read_uint32(preset + PRESET_POS_X)
-                        py = self._read_uint32(preset + PRESET_POS_Y)
-                        pu_type = self._read_uint32(preset + PRESET_TYPE)
-                        if txt is not None and px is not None and py is not None:
-                            world_x = rx * 5 + px
-                            world_y = ry * 5 + py
-                            self._preset_units.append(PresetUnitInfo(
-                                x=world_x, y=world_y,
-                                txt_file_no=txt, unit_type=pu_type or 0,
-                                area_id=area,
-                            ))
-                        preset = self._read_uint64(preset + PRESET_NEXT)
-
-            room1 = self._read_uint64(room1 + ROOM1_NEXT_PTR)
+    def _read_preset_units(self, room2: int, rx: int, ry: int, area: int):
+        """Room2의 PresetUnit 링크드 리스트 읽기."""
+        preset = self._read_uint64(room2 + 0x98)
+        visited = set()
+        while preset and preset not in visited and len(visited) < 50:
+            visited.add(preset)
+            txt = self._read_uint32(preset + PRESET_TXT)
+            px = self._read_uint32(preset + PRESET_POS_X)
+            py = self._read_uint32(preset + PRESET_POS_Y)
+            pu_type = self._read_uint32(preset + PRESET_TYPE)
+            if txt is not None and px is not None and py is not None:
+                self._preset_units.append(PresetUnitInfo(
+                    x=rx * 5 + px, y=ry * 5 + py,
+                    txt_file_no=txt, unit_type=pu_type or 0,
+                    area_id=area,
+                ))
+            preset = self._read_uint64(preset + PRESET_NEXT)
 
     def _read_room_units(self):
         """모든 Room1의 unit 리스트를 읽어서 먼 방의 유닛도 수집."""

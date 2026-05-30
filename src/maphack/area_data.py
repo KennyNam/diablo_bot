@@ -171,19 +171,42 @@ BOSS_AREAS = {
 
 # ── 오브젝트 txtFileNo 분류 (검증된 ID만) ────────────
 
-# 워프포인트
-WAYPOINT_IDS = {119, 145, 156, 237, 398, 402, 429, 494, 496, 511, 539}
+# 워프포인트 (Act별 다양한 ID)
+WAYPOINT_IDS = {
+    119,        # Act 1 일반
+    145,        # Act 2 일반
+    156, 157,   # Act 1 Catacombs 등
+    237,        # Act 4
+    398, 402,   # Act 5
+    429, 494, 496, 511, 539,  # Expansion
+}
 
-# 포탈
-PORTAL_IDS = {59, 60, 449}
+# 포탈/퀘스트 포탈 생성 오브젝트
+PORTAL_IDS = {
+    59, 60,    # Town Portal, Red Portal
+    357,       # 호라존의 일지 (Arcane → Canyon of the Magi)
+    449,       # Pandemonium Portal
+    152,       # 오리피스 (Tal Rasha's Tomb → Duriel)
+    376,       # 메피스토 다리 (Compelling Orb)
+    582,       # 텔레포터 패드 (Arcane Sanctuary)
+}
 
 # 슈라인/우물
 SHRINE_IDS = {2, 81, 82, 83, 84, 85, 86, 109, 110, 150, 151, 176, 177, 178, 247, 248, 382, 383, 384, 130, 131}
 
 # 상자 (super chest 포함)
-CHEST_IDS = {3, 4, 5, 6, 50, 51, 79, 80, 87, 104, 105, 106, 139, 140, 141, 174, 175, 240, 241, 354, 355, 397, 501, 502, 503, 504, 505, 506}
+CHEST_IDS = {3, 4, 5, 6, 50, 51, 79, 80, 87, 104, 105, 106, 139, 140, 141, 174, 175, 240, 241, 354, 355, 397, 501, 502, 503, 504, 505, 506, 580, 581}
 
-# 계단/출구는 하드코딩하지 않음 — Room 경계에서 자동 감지
+# 퀘스트 오브젝트 (특별 표시)
+QUEST_IDS = {
+    17,    # 케언 스톤 (Stony Field → Tristram)
+    152,   # 오리피스
+    357,   # 호라존의 일지
+    376,   # Compelling Orb
+    580,   # Uber 포탈 관련
+}
+
+# 계단/출구는 PresetUnit type=5 로 자동 감지
 EXIT_IDS: set[int] = set()
 
 NPC_OBJECT_IDS = {

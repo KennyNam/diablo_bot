@@ -26,8 +26,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo, PRESET_TYPE_TILE
-from src.maphack.area_data import classify_object
-from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS
+from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS, classify_object
 
 
 # ── 색상 ──────────────────────────────────
@@ -245,25 +244,23 @@ class FullscreenOverlay(QWidget):
     # ── PresetUnit (원거리 + 출구) ──────────────
 
     def _draw_preset(self, painter: QPainter, pu, px: int, py: int):
-        from src.maphack.memory_reader import PRESET_TYPE_TILE
         sx, sy = self._g2s(pu.x, pu.y, px, py)
         if not self._on_screen(sx, sy, margin=2000):
             return
 
         if pu.unit_type == PRESET_TYPE_TILE:
             # 출구/워프 타일: 큰 노란 다이아몬드
-            self._draw_diamond(painter, sx, sy, 10, C.EXIT, f"Exit(t{pu.txt_file_no})")
+            self._draw_diamond(painter, sx, sy, 12, C.EXIT, "Exit")
         elif pu.unit_type == 2:
-            # 오브젝트 preset: 하늘색 사각
             cat = classify_object(pu.txt_file_no)
             if cat == "waypoint":
                 self._draw_diamond(painter, sx, sy, 9, C.WAYPOINT, "WP")
+            elif cat == "portal":
+                self._draw_circle(painter, sx, sy, 8, C.PORTAL, "Portal")
             elif cat == "shrine":
                 self._draw_star(painter, sx, sy, 6, C.SHRINE, "")
             elif cat == "chest":
                 self._draw_square(painter, sx, sy, 5, C.CHEST)
-            elif cat == "portal":
-                self._draw_circle(painter, sx, sy, 7, C.PORTAL, "")
 
     # ── 오브젝트 ──────────────────────────────
 
@@ -297,7 +294,7 @@ class FullscreenOverlay(QWidget):
         if not all_rooms:
             return
 
-        # 현재 Area 방만으로 범위 계산
+        # 현재 Area 방 + preset 위치 모두 포함하는 범위
         my_rooms = [r for r in all_rooms if r.area_id == player_area]
         if not my_rooms:
             return
@@ -306,23 +303,46 @@ class FullscreenOverlay(QWidget):
         min_y = min(r.world_y for r in my_rooms)
         max_x = max(r.world_x + r.world_w for r in my_rooms)
         max_y = max(r.world_y + r.world_h for r in my_rooms)
+
+        # preset 위치도 범위에 포함
+        my_presets = [pu for pu in self._reader.preset_units if pu.area_id == player_area]
+        if my_presets:
+            min_x = min(min_x, min(pu.x for pu in my_presets))
+            min_y = min(min_y, min(pu.y for pu in my_presets))
+            max_x = max(max_x, max(pu.x for pu in my_presets))
+            max_y = max(max_y, max(pu.y for pu in my_presets))
+
+        # 플레이어 위치도 포함
+        min_x = min(min_x, px)
+        min_y = min(min_y, py)
+        max_x = max(max_x, px)
+        max_y = max(max_y, py)
+
+        # 여백 추가
+        pad = 10
+        min_x -= pad
+        min_y -= pad
+        max_x += pad
+        max_y += pad
+
         map_w = max_x - min_x
         map_h = max_y - min_y
         if map_w == 0 or map_h == 0:
             return
 
-        # 미니맵 영역 (좌하단, 크게)
-        mm_size = 220
+        # 미니맵 영역 (좌하단, 컴팩트)
+        mm_w = 200
+        mm_h = 180
         mm_margin = 10
         mm_x = mm_margin
-        mm_y = self._game_h - mm_size - mm_margin - 130
+        mm_y = self._game_h - mm_h - mm_margin - 130
 
-        # 이소메트릭 스케일
+        # 이소메트릭 스케일 (전체 맵이 여유있게 들어가도록)
         iso_w = (map_w + map_h) * 0.707
         iso_h = (map_w + map_h) * 0.5
-        scale = min(mm_size / max(iso_w, 1), mm_size / max(iso_h, 1)) * 0.8
-        mm_cx = mm_x + mm_size / 2
-        mm_cy = mm_y + mm_size / 2
+        scale = min(mm_w / max(iso_w, 1), mm_h / max(iso_h, 1)) * 0.7
+        mm_cx = mm_x + mm_w / 2
+        mm_cy = mm_y + mm_h / 2
         center_x = (min_x + max_x) / 2
         center_y = (min_y + max_y) / 2
 
@@ -333,7 +353,7 @@ class FullscreenOverlay(QWidget):
         # 배경
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor(0, 0, 0, 180)))
-        painter.drawRoundedRect(QRectF(mm_x, mm_y, mm_size, mm_size), 5, 5)
+        painter.drawRoundedRect(QRectF(mm_x, mm_y, mm_w, mm_h), 5, 5)
 
         # 현재 Area 방 (초록)
         for room in my_rooms:
@@ -352,27 +372,20 @@ class FullscreenOverlay(QWidget):
             path.closeSubpath()
             painter.drawPath(path)
 
-        # 몬스터 (미니맵 위)
-        for m in self._reader.monsters:
-            msx, msy = m2s(m.x, m.y)
-            if mm_x <= msx <= mm_x + mm_size and mm_y <= msy <= mm_y + mm_size:
-                color = C.UNIQUE if m.is_unique else C.MONSTER
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(color))
-                painter.drawEllipse(QPointF(msx, msy), 2, 2)
-
-        # PresetUnit (출구/워프 = 노란 다이아, 기타 = 작은 점)
+        # PresetUnit: 중요 마커 전부 표시
         for pu in self._reader.preset_units:
             if pu.area_id != player_area:
                 continue
             psx, psy = m2s(pu.x, pu.y)
-            if not (mm_x <= psx <= mm_x + mm_size and mm_y <= psy <= mm_y + mm_size):
+            if not (mm_x - 10 <= psx <= mm_x + mm_w + 10 and mm_y - 10 <= psy <= mm_y + mm_h + 10):
                 continue
+
+            drawn = False
+            # type=5: 출구/계단 (무조건 표시)
             if pu.unit_type == PRESET_TYPE_TILE:
-                # 출구: 노란 다이아몬드
-                s = 4
-                painter.setPen(QPen(C.EXIT, 2))
-                painter.setBrush(QBrush(QColor(255, 255, 0, 180)))
+                s = 6
+                painter.setPen(QPen(C.EXIT, 2.5))
+                painter.setBrush(QBrush(QColor(255, 255, 0, 220)))
                 path = QPainterPath()
                 path.moveTo(psx, psy - s)
                 path.lineTo(psx + s, psy)
@@ -380,16 +393,40 @@ class FullscreenOverlay(QWidget):
                 path.lineTo(psx - s, psy)
                 path.closeSubpath()
                 painter.drawPath(path)
-            elif pu.unit_type == 2:
+                painter.setFont(self._font_small)
+                painter.drawText(QPointF(psx + s + 2, psy + 3), "Exit")
+                drawn = True
+
+            # type=2: 오브젝트 분류
+            if not drawn and pu.unit_type == 2:
                 cat = classify_object(pu.txt_file_no)
                 if cat == "waypoint":
-                    painter.setPen(QPen(C.WAYPOINT, 1.5))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    s = 6
+                    painter.setPen(QPen(C.WAYPOINT, 2.5))
+                    painter.setBrush(QBrush(QColor(0, 200, 255, 220)))
+                    path = QPainterPath()
+                    path.moveTo(psx, psy - s)
+                    path.lineTo(psx + s, psy)
+                    path.lineTo(psx, psy + s)
+                    path.lineTo(psx - s, psy)
+                    path.closeSubpath()
+                    painter.drawPath(path)
+                    painter.setFont(self._font_small)
+                    painter.drawText(QPointF(psx + s + 2, psy + 3), "WP")
+                elif cat == "portal":
+                    painter.setPen(QPen(C.PORTAL, 2.5))
+                    painter.setBrush(QBrush(QColor(200, 100, 255, 220)))
+                    painter.drawEllipse(QPointF(psx, psy), 5, 5)
+                    painter.setFont(self._font_small)
+                    painter.drawText(QPointF(psx + 7, psy + 3), "Portal")
+                elif cat == "shrine":
+                    painter.setPen(QPen(C.SHRINE, 1.5))
+                    painter.setBrush(QBrush(QColor(100, 255, 100, 180)))
+                    painter.drawEllipse(QPointF(psx, psy), 3, 3)
+                elif cat == "chest":
+                    painter.setPen(QPen(C.CHEST, 1.5))
+                    painter.setBrush(QBrush(QColor(255, 215, 0, 180)))
                     painter.drawRect(QRectF(psx - 3, psy - 3, 6, 6))
-                elif cat != "other":
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QBrush(QColor(150, 150, 150, 120)))
-                    painter.drawEllipse(QPointF(psx, psy), 2, 2)
 
         # 플레이어 위치 (밝은 십자)
         ppx, ppy = m2s(px, py)
@@ -469,7 +506,8 @@ class FullscreenOverlay(QWidget):
 
     def _draw_info(self, painter: QPainter, p):
         margin = 8
-        w, h = 340, 58
+        has_tomb = p.real_tomb_area > 0
+        w, h = 340, (72 if has_tomb else 58)
         rect = QRectF(margin, margin, w, h)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(C.INFO_BG))
@@ -502,6 +540,12 @@ class FullscreenOverlay(QWidget):
             QPointF(x0, y0 + 44),
             f"({p.x},{p.y})  M:{nm}(U:{nu}) O:{no} R:{nr}",
         )
+
+        # 4줄: 진짜 무덤 (Act2에서만)
+        if has_tomb:
+            tomb_name = AREA_NAMES.get(p.real_tomb_area, f"Area {p.real_tomb_area}")
+            painter.setPen(QPen(C.EXIT))
+            painter.drawText(QPointF(x0, y0 + 58), f"Real Tomb: {tomb_name} (ID:{p.real_tomb_area})")
 
     # ── 스케일 조정 ──────────────────────────────
 
