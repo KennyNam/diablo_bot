@@ -28,6 +28,13 @@ CHAR_ENTRY_POSITIONS = {
 }
 PLAY_BUTTON_POS = (770, 970)  # "플레이" 버튼
 
+# 난이도 선택 버튼 좌표
+DIFFICULTY_POSITIONS = {
+    "normal": (960, 437),     # 보통
+    "nightmare": (960, 507),  # 악몽
+    "hell": (960, 577),       # 지옥
+}
+
 
 class Bot:
     def __init__(self):
@@ -178,6 +185,11 @@ class Bot:
     # === 캐릭터 선택 & 게임 생성 ===
 
     def _handle_character_select(self, frame):
+        # 난이도 선택 화면이 떠 있는지 먼저 확인
+        if self._is_difficulty_select(frame):
+            self._select_difficulty(frame)
+            return
+
         logger.info(f"Selecting character slot #{self._char_index}")
 
         # 캐릭터 클릭
@@ -187,18 +199,40 @@ class Bot:
 
         # "플레이" 버튼 클릭
         self._controller.click(*PLAY_BUTTON_POS)
-        time.sleep(1.0)
+        time.sleep(1.5)
+
+        # 플레이 후 난이도 선택이 나올 수 있으므로 다시 루프
+
+    def _is_difficulty_select(self, frame) -> bool:
+        """난이도 선택 화면인지 확인 - 중앙 패널의 버튼 3개 존재 여부"""
+        import cv2
+        import numpy as np
+
+        # 난이도 패널 영역 (중앙)
+        panel = frame[390:610, 720:1200]
+        gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
+        # 난이도 버튼들은 밝은 금속 질감
+        # difficulty=0.123, char_select=0.079, ingame=0.004
+        bright_ratio = np.sum(gray > 100) / gray.size
+        return bright_ratio > 0.10
+
+    def _select_difficulty(self, frame):
+        difficulty = self._settings["bot"].get("difficulty", "hell")
+        pos = DIFFICULTY_POSITIONS.get(difficulty, DIFFICULTY_POSITIONS["hell"])
+        logger.info(f"Selecting difficulty: {difficulty}")
+
+        self._controller.click(*pos)
+        time.sleep(2.0)
 
         self._state_machine.force_state(BotState.LOADING)
 
     def _handle_create_game(self, frame):
-        # 캐릭터 선택 화면에서 바로 플레이 (온라인의 경우 게임 생성 필요)
+        # 캐릭터 선택 화면으로 돌아온 경우
         if self._is_character_select(frame):
-            self._controller.click(*PLAY_BUTTON_POS)
-            time.sleep(1.0)
-            self._state_machine.force_state(BotState.LOADING)
+            self._state_machine.force_state(BotState.CHARACTER_SELECT)
+        elif self._is_difficulty_select(frame):
+            self._select_difficulty(frame)
         else:
-            # 이미 로딩 중이면 로딩 상태로
             self._state_machine.force_state(BotState.LOADING)
 
     def _handle_loading(self, frame):

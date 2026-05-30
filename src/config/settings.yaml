@@ -9,6 +9,7 @@ game:
 
 bot:
   hotkey_stop: "f12"
+  difficulty: "hell"  # normal / nightmare / hell
   max_consecutive_deaths: 5
   run_delay_min: 0.5
   run_delay_max: 1.5
