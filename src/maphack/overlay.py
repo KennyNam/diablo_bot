@@ -155,7 +155,6 @@ class FullscreenOverlay(QWidget):
 
         self._draw_player(painter)
         self._draw_minimap(painter, p.x, p.y, p.area_id)
-        self._draw_info(painter, p)
 
         painter.end()
 
