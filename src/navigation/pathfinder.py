@@ -1,105 +1,92 @@
-import math
-import random
+import time
 
 from loguru import logger
 
 from src.core.game_controller import GameController
-from src.navigation.minimap import MinimapAnalyzer
+from src.navigation.minimap import OverlayMapAnalyzer
 
 
 class Pathfinder:
-    def __init__(self, controller: GameController, minimap: MinimapAnalyzer):
+    """
+    오버레이 맵 기반 경로 탐색.
+
+    1. 맵에서 목표(워프포인트, 출구 등)를 템플릿 매칭으로 감지
+    2. 플레이어 기준 방향/거리 계산
+    3. 텔레포트 또는 걸어서 이동
+    4. 가까이 가면 화면에서 직접 클릭
+    """
+
+    def __init__(self, controller: GameController, map_analyzer: OverlayMapAnalyzer):
         self._controller = controller
-        self._minimap = minimap
-        self._stuck_counter = 0
-        self._last_positions: list[tuple[int, int]] = []
+        self._map = map_analyzer
+        self._stuck_count = 0
+        self._last_target_pos = None
 
-    def move_to_minimap_target(self, frame, target_mm: tuple[int, int]):
-        screen_pos = self._minimap.minimap_to_screen(target_mm)
-        self._controller.click(*screen_pos)
+    def move_to_waypoint(self, frame) -> str:
+        """워프포인트를 찾아 이동. 반환: 'reached', 'moving', 'not_found'"""
+        wp_pos = self._map.find_waypoint(frame)
+        if wp_pos is None:
+            logger.debug("Waypoint not visible on map")
+            return "not_found"
 
-    def teleport_to_minimap_target(self, frame, target_mm: tuple[int, int]):
-        screen_pos = self._minimap.minimap_to_screen(target_mm)
-        self._controller.teleport_to(*screen_pos)
+        if self._map.is_target_nearby(wp_pos, threshold=60):
+            logger.info(f"Waypoint nearby at {wp_pos}, clicking")
+            self._controller.click(*wp_pos)
+            time.sleep(1.5)
+            return "reached"
 
-    def navigate_to_exit(self, frame) -> bool:
-        minimap = self._minimap.extract_minimap(frame)
-        exits = self._minimap.detect_exits(minimap)
+        # 워프포인트 방향으로 텔레포트
+        click_pos = self._map.get_click_pos_toward(wp_pos, max_distance=250)
+        logger.debug(f"Teleporting toward waypoint: {wp_pos} -> click {click_pos}")
+        self._controller.teleport_to(*click_pos)
+        time.sleep(0.5)
+        return "moving"
 
-        if not exits:
-            self._explore(frame)
-            return False
+    def move_to_exit(self, frame) -> str:
+        """맵 출구/통로 방향으로 이동. 반환: 'moving', 'not_found'"""
+        exit_pos = self._map.detect_map_exit(frame)
+        if exit_pos is None:
+            return "not_found"
 
-        target = exits[0]
-        self.teleport_to_minimap_target(frame, target)
-        return True
+        click_pos = self._map.get_click_pos_toward(exit_pos, max_distance=300)
+        logger.debug(f"Moving toward exit: {exit_pos} -> click {click_pos}")
+        self._controller.teleport_to(*click_pos)
+        time.sleep(0.5)
+        return "moving"
 
-    def navigate_to_waypoint(self, frame) -> bool:
-        minimap = self._minimap.extract_minimap(frame)
-        wp = self._minimap.detect_waypoint(minimap)
+    def explore(self, frame) -> str:
+        """이동 가능한 방향으로 탐색"""
+        directions = self._map.detect_walkable_direction(frame)
+        if not directions:
+            logger.warning("No walkable direction found")
+            return "stuck"
 
-        if wp is None:
-            self._explore(frame)
-            return False
+        # 이전과 다른 방향 선택
+        target = directions[0]
+        if self._last_target_pos and len(directions) > 1:
+            for d in directions:
+                if d != self._last_target_pos:
+                    target = d
+                    break
 
-        self.teleport_to_minimap_target(frame, wp)
-        return True
+        self._last_target_pos = target
+        logger.debug(f"Exploring toward {target}")
+        self._controller.teleport_to(*target)
+        time.sleep(0.5)
+        return "moving"
 
-    def _explore(self, frame):
-        minimap = self._minimap.extract_minimap(frame)
-        pos = self._minimap.detect_player_position(minimap)
+    def move_to_target(self, frame, target_name: str) -> str:
+        """맵에서 지정된 이름의 템플릿을 찾아 이동"""
+        target_pos = self._map.find_target(frame, target_name)
+        if target_pos is None:
+            return "not_found"
 
-        if pos and self._is_stuck(pos):
-            self._unstuck(frame)
-            return
+        if self._map.is_target_nearby(target_pos, threshold=60):
+            self._controller.click(*target_pos)
+            time.sleep(1.0)
+            return "reached"
 
-        # Move in a spiral-like pattern to explore
-        angle = random.uniform(0, 2 * math.pi)
-        distance = random.uniform(100, 300)
-        target_x = 960 + int(math.cos(angle) * distance)
-        target_y = 540 + int(math.sin(angle) * distance)
-        target_x = max(100, min(1820, target_x))
-        target_y = max(100, min(980, target_y))
-
-        self._controller.teleport_to(target_x, target_y)
-
-    def _is_stuck(self, pos: tuple[int, int]) -> bool:
-        self._last_positions.append(pos)
-        if len(self._last_positions) > 10:
-            self._last_positions.pop(0)
-
-        if len(self._last_positions) < 5:
-            return False
-
-        recent = self._last_positions[-5:]
-        avg_x = sum(p[0] for p in recent) / len(recent)
-        avg_y = sum(p[1] for p in recent) / len(recent)
-
-        max_dist = max(
-            ((p[0] - avg_x) ** 2 + (p[1] - avg_y) ** 2) ** 0.5
-            for p in recent
-        )
-
-        if max_dist < 5:
-            self._stuck_counter += 1
-            if self._stuck_counter > 3:
-                logger.warning("Player appears stuck")
-                return True
-        else:
-            self._stuck_counter = 0
-
-        return False
-
-    def _unstuck(self, frame):
-        logger.info("Attempting to unstick player")
-        self._last_positions.clear()
-        self._stuck_counter = 0
-
-        for _ in range(3):
-            angle = random.uniform(0, 2 * math.pi)
-            x = 960 + int(math.cos(angle) * 400)
-            y = 540 + int(math.sin(angle) * 400)
-            self._controller.teleport_to(
-                max(100, min(1820, x)),
-                max(100, min(980, y)),
-            )
+        click_pos = self._map.get_click_pos_toward(target_pos, max_distance=250)
+        self._controller.teleport_to(*click_pos)
+        time.sleep(0.5)
+        return "moving"
