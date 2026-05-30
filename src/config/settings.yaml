@@ -17,15 +17,14 @@ bot:
 
 character:
   slot_index: 0  # 캐릭터 선택 화면에서 몇 번째 캐릭터 (0부터)
-  class: "sorceress"
-  build: "blizzard"
+  class: "paladin"
+  build: "hammerdin"
   skill_bindings:
-    left_skill: "attack"
-    right_skill: "blizzard"
-    skill_1: "f1"  # teleport
-    skill_2: "f2"  # blizzard
-    skill_3: "f3"  # static field
-    skill_4: "f4"  # frozen armor
+    skill_1: "f1"  # blessed hammer (left skill)
+    skill_2: "f2"  # teleport (right skill, enigma)
+    skill_3: "f3"  # concentration aura
+    skill_4: "f4"  # town portal
+    skill_5: "f5"  # holy shield
   potion_hp_threshold: 0.5
   potion_mp_threshold: 0.3
   mercenary_enabled: true
