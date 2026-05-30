@@ -177,6 +177,7 @@ WAYPOINT_IDS = {
     145,        # Act 2 일반
     156, 157,   # Act 1 Catacombs 등
     237,        # Act 4
+    324,        # Act 3 Durance 등
     398, 402,   # Act 5
     429, 494, 496, 511, 539,  # Expansion
 }
