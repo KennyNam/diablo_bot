@@ -355,7 +355,42 @@ class FullscreenOverlay(QWidget):
         painter.setBrush(QBrush(QColor(0, 0, 0, 180)))
         painter.drawRoundedRect(QRectF(mm_x, mm_y, mm_w, mm_h), 5, 5)
 
-        # 현재 Area 방 (초록)
+        # 방별 내용물 분류 → 방 색상 결정
+        room_contents: dict[tuple[int,int], str] = {}  # (rx,ry) → best category
+        priority = {"exit": 5, "waypoint": 4, "portal": 3, "chest": 2, "shrine": 1}
+        for pu in self._reader.preset_units:
+            if pu.area_id != player_area:
+                continue
+            # preset이 속한 방 찾기 (preset 좌표 → 방 타일 좌표)
+            for room in my_rooms:
+                if (room.world_x <= pu.x < room.world_x + room.world_w and
+                    room.world_y <= pu.y < room.world_y + room.world_h):
+                    key = (room.x, room.y)
+                    if pu.unit_type == PRESET_TYPE_TILE:
+                        cat = "exit"
+                    else:
+                        cat = classify_object(pu.txt_file_no)
+                    if cat != "other":
+                        old = room_contents.get(key, "")
+                        if priority.get(cat, 0) > priority.get(old, 0):
+                            room_contents[key] = cat
+                    elif pu.unit_type == 1:
+                        if key not in room_contents:
+                            room_contents[key] = "monster"
+                    break
+
+        # 방 그리기 (내용물에 따라 색상)
+        room_colors = {
+            "exit":     (QColor(255, 255, 0, 255),  QColor(200, 200, 0, 180)),
+            "waypoint": (QColor(0, 220, 255, 255),  QColor(0, 150, 200, 180)),
+            "portal":   (QColor(200, 100, 255, 255),QColor(150, 60, 200, 180)),
+            "chest":    (QColor(255, 200, 0, 255),  QColor(200, 150, 0, 160)),
+            "shrine":   (QColor(100, 255, 100, 255),QColor(60, 200, 60, 140)),
+            "monster":  (QColor(255, 100, 100, 200),QColor(150, 40, 40, 100)),
+        }
+        default_pen = QColor(60, 120, 60, 150)
+        default_fill = QColor(30, 60, 30, 50)
+
         for room in my_rooms:
             corners = [
                 m2s(room.world_x, room.world_y),
@@ -363,8 +398,13 @@ class FullscreenOverlay(QWidget):
                 m2s(room.world_x + room.world_w, room.world_y + room.world_h),
                 m2s(room.world_x, room.world_y + room.world_h),
             ]
-            painter.setPen(QPen(QColor(80, 180, 80, 200), 1))
-            painter.setBrush(QBrush(QColor(50, 100, 50, 100)))
+            content = room_contents.get((room.x, room.y), "")
+            if content:
+                pen_c, fill_c = room_colors[content]
+            else:
+                pen_c, fill_c = default_pen, default_fill
+            painter.setPen(QPen(pen_c, 1))
+            painter.setBrush(QBrush(fill_c))
             path = QPainterPath()
             path.moveTo(QPointF(*corners[0]))
             for c in corners[1:]:
@@ -372,7 +412,7 @@ class FullscreenOverlay(QWidget):
             path.closeSubpath()
             painter.drawPath(path)
 
-        # PresetUnit: 중요 마커 전부 표시
+        # 중요 preset 마커 (방 위에 덮어그림)
         for pu in self._reader.preset_units:
             if pu.area_id != player_area:
                 continue
@@ -380,35 +420,26 @@ class FullscreenOverlay(QWidget):
             if not (mm_x - 10 <= psx <= mm_x + mm_w + 10 and mm_y - 10 <= psy <= mm_y + mm_h + 10):
                 continue
 
-            drawn = False
-            # type=5: 출구/계단 (무조건 표시)
             if pu.unit_type == PRESET_TYPE_TILE:
-                s = 6
+                s = 7
                 painter.setPen(QPen(C.EXIT, 2.5))
                 painter.setBrush(QBrush(QColor(255, 255, 0, 220)))
                 path = QPainterPath()
-                path.moveTo(psx, psy - s)
-                path.lineTo(psx + s, psy)
-                path.lineTo(psx, psy + s)
-                path.lineTo(psx - s, psy)
+                path.moveTo(psx, psy - s); path.lineTo(psx + s, psy)
+                path.lineTo(psx, psy + s); path.lineTo(psx - s, psy)
                 path.closeSubpath()
                 painter.drawPath(path)
                 painter.setFont(self._font_small)
                 painter.drawText(QPointF(psx + s + 2, psy + 3), "Exit")
-                drawn = True
-
-            # type=2: 오브젝트 분류
-            if not drawn and pu.unit_type == 2:
+            elif pu.unit_type == 2:
                 cat = classify_object(pu.txt_file_no)
                 if cat == "waypoint":
                     s = 6
                     painter.setPen(QPen(C.WAYPOINT, 2.5))
                     painter.setBrush(QBrush(QColor(0, 200, 255, 220)))
                     path = QPainterPath()
-                    path.moveTo(psx, psy - s)
-                    path.lineTo(psx + s, psy)
-                    path.lineTo(psx, psy + s)
-                    path.lineTo(psx - s, psy)
+                    path.moveTo(psx, psy - s); path.lineTo(psx + s, psy)
+                    path.lineTo(psx, psy + s); path.lineTo(psx - s, psy)
                     path.closeSubpath()
                     painter.drawPath(path)
                     painter.setFont(self._font_small)
@@ -419,14 +450,6 @@ class FullscreenOverlay(QWidget):
                     painter.drawEllipse(QPointF(psx, psy), 5, 5)
                     painter.setFont(self._font_small)
                     painter.drawText(QPointF(psx + 7, psy + 3), "Portal")
-                elif cat == "shrine":
-                    painter.setPen(QPen(C.SHRINE, 1.5))
-                    painter.setBrush(QBrush(QColor(100, 255, 100, 180)))
-                    painter.drawEllipse(QPointF(psx, psy), 3, 3)
-                elif cat == "chest":
-                    painter.setPen(QPen(C.CHEST, 1.5))
-                    painter.setBrush(QBrush(QColor(255, 215, 0, 180)))
-                    painter.drawRect(QRectF(psx - 3, psy - 3, 6, 6))
 
         # 플레이어 위치 (밝은 십자)
         ppx, ppy = m2s(px, py)
