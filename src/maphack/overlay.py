@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo, PRESET_TYPE_TILE
-from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS, classify_object
+from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS, classify_object, QUEST_LABELS
 
 
 # ── 색상 ──────────────────────────────────
@@ -357,7 +357,7 @@ class FullscreenOverlay(QWidget):
 
         # 방별 내용물 분류 → 방 색상 결정
         room_contents: dict[tuple[int,int], str] = {}  # (rx,ry) → best category
-        priority = {"exit": 5, "waypoint": 4, "portal": 3, "chest": 2, "shrine": 1}
+        priority = {"quest": 6, "exit": 5, "waypoint": 4, "portal": 3, "chest": 2, "shrine": 1}
         for pu in self._reader.preset_units:
             if pu.area_id != player_area:
                 continue
@@ -381,6 +381,7 @@ class FullscreenOverlay(QWidget):
 
         # 방 그리기 (내용물에 따라 색상)
         room_colors = {
+            "quest":    (QColor(255, 0, 255, 255),  QColor(200, 0, 200, 200)),
             "exit":     (QColor(255, 255, 0, 255),  QColor(200, 200, 0, 180)),
             "waypoint": (QColor(0, 220, 255, 255),  QColor(0, 150, 200, 180)),
             "portal":   (QColor(200, 100, 255, 255),QColor(150, 60, 200, 180)),
@@ -450,19 +451,21 @@ class FullscreenOverlay(QWidget):
                     painter.drawEllipse(QPointF(psx, psy), 5, 5)
                     painter.setFont(self._font_small)
                     painter.drawText(QPointF(psx + 7, psy + 3), "Portal")
-            elif pu.unit_type == 1:
-                # 보스/몬스터 preset: 큰 주황 삼각 + 라벨
-                s = 6
-                painter.setPen(QPen(C.UNIQUE, 2.5))
-                painter.setBrush(QBrush(QColor(255, 170, 0, 220)))
-                tri = QPainterPath()
-                tri.moveTo(psx, psy - s)
-                tri.lineTo(psx - s, psy + s * 0.6)
-                tri.lineTo(psx + s, psy + s * 0.6)
-                tri.closeSubpath()
-                painter.drawPath(tri)
-                painter.setFont(self._font_small)
-                painter.drawText(QPointF(psx + s + 2, psy + 3), "Boss")
+            elif pu.unit_type == 2:
+                cat2 = classify_object(pu.txt_file_no)
+                if cat2 == "quest":
+                    # 퀘스트 오브젝트: 마젠타 다이아 + 라벨
+                    s = 7
+                    painter.setPen(QPen(QColor(255, 0, 255), 2.5))
+                    painter.setBrush(QBrush(QColor(255, 0, 255, 200)))
+                    path2 = QPainterPath()
+                    path2.moveTo(psx, psy - s); path2.lineTo(psx + s, psy)
+                    path2.lineTo(psx, psy + s); path2.lineTo(psx - s, psy)
+                    path2.closeSubpath()
+                    painter.drawPath(path2)
+                    label = QUEST_LABELS.get(pu.txt_file_no, "Quest")
+                    painter.setFont(self._font_small)
+                    painter.drawText(QPointF(psx + s + 2, psy + 3), label)
 
         # 플레이어 위치 (밝은 십자)
         ppx, ppy = m2s(px, py)

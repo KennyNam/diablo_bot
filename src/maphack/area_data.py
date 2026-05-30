@@ -198,14 +198,17 @@ SHRINE_IDS = {2, 81, 82, 83, 84, 85, 86, 109, 110, 150, 151, 176, 177, 178, 247,
 # 상자 (super chest 포함)
 CHEST_IDS = {3, 4, 5, 6, 50, 51, 79, 80, 87, 104, 105, 106, 139, 140, 141, 174, 175, 240, 241, 354, 355, 397, 501, 502, 503, 504, 505, 506, 580, 581}
 
-# 퀘스트 오브젝트 (특별 표시)
-QUEST_IDS = {
-    17,    # 케언 스톤 (Stony Field → Tristram)
-    152,   # 오리피스
-    357,   # 호라존의 일지
-    376,   # Compelling Orb
-    580,   # Uber 포탈 관련
+# 퀘스트/특수 오브젝트 → 라벨
+QUEST_LABELS = {
+    17:  "Tristram",       # 케언 스톤
+    152: "Orifice",        # 오리피스 (Duriel 입구)
+    269: "Summoner",       # Summoner 플랫폼 장식 (일지 근처)
+    357: "Journal",        # 호라존의 일지
+    376: "Bridge",         # Compelling Orb
+    580: "Journal",        # Summoner 플랫폼 포탈 (일지 위치 표시)
 }
+
+QUEST_IDS = set(QUEST_LABELS.keys())
 
 # 계단/출구는 PresetUnit type=5 로 자동 감지
 EXIT_IDS: set[int] = set()
@@ -219,6 +222,8 @@ NPC_OBJECT_IDS = {
 
 def classify_object(txt_file_no: int) -> str:
     """오브젝트 txtFileNo → 카테고리 문자열."""
+    if txt_file_no in QUEST_IDS:
+        return "quest"
     if txt_file_no in WAYPOINT_IDS:
         return "waypoint"
     if txt_file_no in PORTAL_IDS:
