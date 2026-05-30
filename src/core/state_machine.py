@@ -29,9 +29,9 @@ class StateMachine:
         self._transitions: dict[BotState, list[BotState]] = {
             BotState.INITIALIZING: [BotState.IN_MENU, BotState.CHARACTER_SELECT, BotState.ERROR],
             BotState.IN_MENU: [BotState.CHARACTER_SELECT, BotState.STOPPED, BotState.ERROR],
-            BotState.CHARACTER_SELECT: [BotState.CREATING_GAME, BotState.ERROR],
-            BotState.CREATING_GAME: [BotState.LOADING, BotState.ERROR],
-            BotState.LOADING: [BotState.IN_TOWN, BotState.ERROR],
+            BotState.CHARACTER_SELECT: [BotState.CREATING_GAME, BotState.LOADING, BotState.ERROR, BotState.STOPPED],
+            BotState.CREATING_GAME: [BotState.LOADING, BotState.CHARACTER_SELECT, BotState.ERROR],
+            BotState.LOADING: [BotState.IN_TOWN, BotState.CHARACTER_SELECT, BotState.ERROR],
             BotState.IN_TOWN: [
                 BotState.NAVIGATING, BotState.REPAIRING, BotState.STASHING,
                 BotState.EXITING_GAME, BotState.ERROR, BotState.STOPPED,
