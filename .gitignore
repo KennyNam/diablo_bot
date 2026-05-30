@@ -13,7 +13,7 @@ __pycache__/
 
 # Data
 src/data/models/*.pt
-src/data/templates/
+src/data/templates/ref_*
 src/data/db/
 
 # OS

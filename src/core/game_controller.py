@@ -76,10 +76,10 @@ class GameController:
     def exit_game(self):
         logger.info("Exiting game")
         self.press_key("escape")
-        time.sleep(0.3)
-        # "Save and Exit" button position (approximate center screen)
-        self.click(960, 540)
-        time.sleep(1.0)
+        time.sleep(0.5)
+        # "저장 및 종료" 버튼 (ESC 메뉴 3번째 버튼)
+        self.click(960, 475)
+        time.sleep(2.0)
 
     def use_town_portal(self):
         self.press_key("t")
