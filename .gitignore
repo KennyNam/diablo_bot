@@ -1,0 +1,25 @@
+# Environment
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Data
+src/data/models/*.pt
+src/data/templates/
+src/data/db/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Logs
+*.log
+logs/

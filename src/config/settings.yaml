@@ -1,0 +1,60 @@
+# D2R Bot Global Settings
+
+game:
+  resolution:
+    width: 1920
+    height: 1080
+  window_title: "Diablo II: Resurrected"
+  language: "en"
+
+bot:
+  hotkey_stop: "f12"
+  max_consecutive_deaths: 5
+  run_delay_min: 0.5
+  run_delay_max: 1.5
+  max_game_length_seconds: 300
+
+character:
+  class: "sorceress"
+  build: "blizzard"
+  skill_bindings:
+    left_skill: "attack"
+    right_skill: "blizzard"
+    skill_1: "f1"  # teleport
+    skill_2: "f2"  # blizzard
+    skill_3: "f3"  # static field
+    skill_4: "f4"  # frozen armor
+  potion_hp_threshold: 0.5
+  potion_mp_threshold: 0.3
+  mercenary_enabled: true
+  mercenary_potion_hp_threshold: 0.3
+
+route:
+  selected: "mephisto"
+
+items:
+  pickup_unique: true
+  pickup_set: true
+  pickup_rare: false
+  pickup_magic: false
+  min_rune_tier: 22  # Um rune and above
+  pickup_gems: false
+  pickup_keys: true
+  pickup_essences: true
+  pickup_charms: true
+
+notification:
+  enabled: false
+  discord_webhook_url: ""
+  notify_on_unique: true
+  notify_on_high_rune: true
+  min_rune_notify_tier: 28  # Lo and above
+
+screen_capture:
+  fps: 15
+  region: null  # null = full screen
+
+logging:
+  level: "INFO"
+  file: "logs/bot.log"
+  rotation: "10 MB"
