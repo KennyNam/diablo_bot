@@ -1,0 +1,495 @@
+"""
+D2R 전체 화면 투명 오버레이.
+
+게임 화면 전체를 덮는 투명 윈도우. 이소메트릭 좌표 기반으로
+몬스터, 워프포인트, 출구, 슈라인, 상자 등을 게임 화면 위에 직접 그림.
+
+좌표 변환:
+  screen_x = center + (dx - dy) * scale_x
+  screen_y = center + (dx + dy) * scale_y
+  scale_y = scale_x / 2  (이소메트릭 2:1 비율)
+"""
+
+import ctypes
+import ctypes.wintypes
+import math
+import os
+import sys
+
+from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF
+from PyQt6.QtGui import (
+    QPainter, QColor, QPen, QBrush, QFont,
+    QPainterPath, QRadialGradient,
+)
+from PyQt6.QtWidgets import QApplication, QWidget
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+
+from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo
+from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS
+
+
+# ── 색상 ──────────────────────────────────
+class C:
+    PLAYER   = QColor(0, 255, 0, 255)
+    MONSTER  = QColor(255, 60, 60, 220)
+    UNIQUE   = QColor(255, 170, 0, 255)
+    WAYPOINT = QColor(0, 200, 255, 255)
+    PORTAL   = QColor(200, 100, 255, 255)
+    EXIT     = QColor(255, 255, 0, 255)
+    SHRINE   = QColor(100, 255, 100, 220)
+    CHEST    = QColor(255, 215, 0, 220)
+    OBJECT   = QColor(150, 150, 150, 80)
+    INFO_BG  = QColor(0, 0, 0, 170)
+    TEXT     = QColor(255, 255, 255, 230)
+    TEXT_DIM = QColor(180, 180, 180, 200)
+
+
+def find_d2r_window() -> tuple[int, int, int, int] | None:
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, "Diablo II: Resurrected")
+    if not hwnd:
+        return None
+    rect = ctypes.wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    pt = ctypes.wintypes.POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return pt.x, pt.y, rect.right, rect.bottom
+
+
+class FullscreenOverlay(QWidget):
+
+    def __init__(
+        self,
+        reader: D2RMemoryReader,
+        scale_x: float = 20.0,
+        update_ms: int = 50,
+    ):
+        super().__init__()
+        self._reader = reader
+        self._scale_x = scale_x
+        self._scale_y = scale_x / 2   # 이소메트릭 2:1
+        self._update_ms = update_ms
+        self._player_screen_offset_y = -10  # 캘리브레이션 완료 값
+
+        self._game_w = 1920
+        self._game_h = 1080
+
+        self._font = QFont("Consolas", 9)
+        self._font_small = QFont("Consolas", 7)
+        self._font_bold = QFont("Consolas", 10, QFont.Weight.Bold)
+
+        self._setup_window()
+        self._sync_game_window()
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._on_tick)
+        self._timer.start(self._update_ms)
+
+        self._sync_timer = QTimer(self)
+        self._sync_timer.timeout.connect(self._sync_game_window)
+        self._sync_timer.start(3000)
+
+    def _setup_window(self):
+        self.setWindowTitle("D2R Overlay")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+    def _sync_game_window(self):
+        info = find_d2r_window()
+        if info:
+            gx, gy, self._game_w, self._game_h = info
+            self.setGeometry(gx, gy, self._game_w, self._game_h)
+
+    def _on_tick(self):
+        try:
+            self._reader.update()
+        except Exception:
+            pass
+        self.update()
+
+    # ── 좌표 변환 ──────────────────────────────
+
+    def _g2s(self, gx: int, gy: int, px: int, py: int) -> tuple[float, float]:
+        """게임 좌표 → 화면 좌표."""
+        dx = gx - px
+        dy = gy - py
+        sx = self._game_w / 2 + (dx - dy) * self._scale_x
+        sy = self._game_h / 2 + (dx + dy) * self._scale_y + self._player_screen_offset_y
+        return sx, sy
+
+    def _on_screen(self, sx: float, sy: float, margin: float = 80) -> bool:
+        return -margin < sx < self._game_w + margin and -margin < sy < self._game_h + margin
+
+    # ── 렌더링 ──────────────────────────────────
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        p = self._reader.player
+        if p.x == 0 and p.y == 0:
+            self._draw_info(painter, p)
+            painter.end()
+            return
+
+        # 레이어: 방 → 오브젝트 → 몬스터 → 플레이어
+        self._draw_rooms(painter, p.x, p.y, p.area_id)
+
+        for obj in self._reader.objects:
+            self._draw_object(painter, obj, p.x, p.y)
+
+        for mon in self._reader.monsters:
+            self._draw_monster(painter, mon, p.x, p.y)
+
+        self._draw_player(painter)
+        self._draw_minimap(painter, p.x, p.y, p.area_id)
+        self._draw_info(painter, p)
+
+        painter.end()
+
+    # ── 방 구조 (전체 맵) ──────────────────────
+
+    def _draw_rooms(self, painter: QPainter, px: int, py: int, player_area: int):
+        """Room 구조를 이소메트릭으로 그려서 전체 맵 표시."""
+        for room in self._reader.rooms:
+            # 현재 Area만 표시
+            if room.area_id != player_area:
+                continue
+
+            # 방의 4 꼭지점 (서브타일 좌표)
+            wx, wy = room.world_x, room.world_y
+            ww, wh = room.world_w, room.world_h
+
+            corners = [
+                self._g2s(wx, wy, px, py),
+                self._g2s(wx + ww, wy, px, py),
+                self._g2s(wx + ww, wy + wh, px, py),
+                self._g2s(wx, wy + wh, px, py),
+            ]
+
+            # 화면 밖이면 스킵
+            all_off = all(
+                c[0] < -500 or c[0] > self._game_w + 500 or
+                c[1] < -500 or c[1] > self._game_h + 500
+                for c in corners
+            )
+            if all_off:
+                continue
+
+            # 방 채우기 (반투명)
+            painter.setPen(QPen(QColor(80, 120, 80, 100), 1))
+            painter.setBrush(QBrush(QColor(40, 60, 40, 40)))
+            path = QPainterPath()
+            path.moveTo(QPointF(*corners[0]))
+            for c in corners[1:]:
+                path.lineTo(QPointF(*c))
+            path.closeSubpath()
+            painter.drawPath(path)
+
+    # ── 플레이어 ──────────────────────────────
+
+    def _draw_player(self, painter: QPainter):
+        cx = self._game_w / 2
+        cy = self._game_h / 2 + self._player_screen_offset_y
+        s = 10
+        pen = QPen(C.PLAYER, 2.5)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(cx - s, cy), QPointF(cx + s, cy))
+        painter.drawLine(QPointF(cx, cy - s), QPointF(cx, cy + s))
+
+    # ── 몬스터 ──────────────────────────────
+
+    def _draw_monster(self, painter: QPainter, m: MapMonsterInfo, px: int, py: int):
+        sx, sy = self._g2s(m.x, m.y, px, py)
+        if not self._on_screen(sx, sy):
+            return
+
+        if m.is_unique:
+            # ▲ 주황 삼각 + 글로우
+            s = 8
+            painter.setPen(QPen(C.UNIQUE, 2))
+            painter.setBrush(QBrush(QColor(255, 170, 0, 90)))
+            tri = QPainterPath()
+            tri.moveTo(sx, sy - s)
+            tri.lineTo(sx - s, sy + s * 0.6)
+            tri.lineTo(sx + s, sy + s * 0.6)
+            tri.closeSubpath()
+            painter.drawPath(tri)
+            # 글로우
+            g = QRadialGradient(sx, sy, s * 2.5)
+            g.setColorAt(0, QColor(255, 170, 0, 50))
+            g.setColorAt(1, QColor(255, 170, 0, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(g))
+            painter.drawEllipse(QPointF(sx, sy), s * 2.5, s * 2.5)
+        else:
+            # ● 빨간 원
+            s = 4
+            painter.setPen(QPen(QColor(180, 0, 0), 1))
+            painter.setBrush(QBrush(C.MONSTER))
+            painter.drawEllipse(QPointF(sx, sy), s, s)
+
+    # ── 오브젝트 ──────────────────────────────
+
+    def _draw_object(self, painter: QPainter, o: MapObjectInfo, px: int, py: int):
+        sx, sy = self._g2s(o.x, o.y, px, py)
+        if not self._on_screen(sx, sy):
+            return
+
+        cat = o.category
+
+        if cat == "waypoint":
+            self._draw_diamond(painter, sx, sy, 9, C.WAYPOINT, "WP")
+        elif cat == "portal":
+            self._draw_circle(painter, sx, sy, 7, C.PORTAL, "Portal")
+        elif cat == "exit":
+            self._draw_diamond(painter, sx, sy, 7, C.EXIT, "Exit")
+        elif cat == "shrine":
+            self._draw_star(painter, sx, sy, 6, C.SHRINE, "Shrine")
+        elif cat == "chest":
+            self._draw_square(painter, sx, sy, 5, C.CHEST)
+        else:
+            # 미분류 오브젝트: 작은 회색 점 + ID
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(C.OBJECT))
+            painter.drawEllipse(QPointF(sx, sy), 3, 3)
+
+    # ── 미니맵 (좌하단, 전체 던전 + 다른 Area 포함) ──
+
+    def _draw_minimap(self, painter: QPainter, px: int, py: int, player_area: int):
+        all_rooms = self._reader.rooms
+        if not all_rooms:
+            return
+
+        # 현재 Area 방만으로 범위 계산
+        my_rooms = [r for r in all_rooms if r.area_id == player_area]
+        if not my_rooms:
+            return
+
+        min_x = min(r.world_x for r in my_rooms)
+        min_y = min(r.world_y for r in my_rooms)
+        max_x = max(r.world_x + r.world_w for r in my_rooms)
+        max_y = max(r.world_y + r.world_h for r in my_rooms)
+        map_w = max_x - min_x
+        map_h = max_y - min_y
+        if map_w == 0 or map_h == 0:
+            return
+
+        # 미니맵 영역 (좌하단, 크게)
+        mm_size = 220
+        mm_margin = 10
+        mm_x = mm_margin
+        mm_y = self._game_h - mm_size - mm_margin - 130
+
+        # 이소메트릭 스케일
+        iso_w = (map_w + map_h) * 0.707
+        iso_h = (map_w + map_h) * 0.5
+        scale = min(mm_size / max(iso_w, 1), mm_size / max(iso_h, 1)) * 0.8
+        mm_cx = mm_x + mm_size / 2
+        mm_cy = mm_y + mm_size / 2
+        center_x = (min_x + max_x) / 2
+        center_y = (min_y + max_y) / 2
+
+        def m2s(gx, gy):
+            dx, dy = gx - center_x, gy - center_y
+            return mm_cx + (dx - dy) * 0.707 * scale, mm_cy + (dx + dy) * 0.5 * scale
+
+        # 배경
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(0, 0, 0, 180)))
+        painter.drawRoundedRect(QRectF(mm_x, mm_y, mm_size, mm_size), 5, 5)
+
+        # 현재 Area 방 (초록)
+        for room in my_rooms:
+            corners = [
+                m2s(room.world_x, room.world_y),
+                m2s(room.world_x + room.world_w, room.world_y),
+                m2s(room.world_x + room.world_w, room.world_y + room.world_h),
+                m2s(room.world_x, room.world_y + room.world_h),
+            ]
+            painter.setPen(QPen(QColor(80, 180, 80, 200), 1))
+            painter.setBrush(QBrush(QColor(50, 100, 50, 100)))
+            path = QPainterPath()
+            path.moveTo(QPointF(*corners[0]))
+            for c in corners[1:]:
+                path.lineTo(QPointF(*c))
+            path.closeSubpath()
+            painter.drawPath(path)
+
+        # 몬스터 (미니맵 위)
+        for m in self._reader.monsters:
+            msx, msy = m2s(m.x, m.y)
+            if mm_x <= msx <= mm_x + mm_size and mm_y <= msy <= mm_y + mm_size:
+                color = C.UNIQUE if m.is_unique else C.MONSTER
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(color))
+                painter.drawEllipse(QPointF(msx, msy), 2, 2)
+
+        # 오브젝트 중 중요한 것만 미니맵에
+        for o in self._reader.objects:
+            cat = o.category
+            if cat == "other":
+                continue
+            osx, osy = m2s(o.x, o.y)
+            if mm_x <= osx <= mm_x + mm_size and mm_y <= osy <= mm_y + mm_size:
+                colors = {"waypoint": C.WAYPOINT, "portal": C.PORTAL,
+                          "shrine": C.SHRINE, "chest": C.CHEST}
+                color = colors.get(cat, C.OBJECT)
+                painter.setPen(QPen(color, 1.5))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(QRectF(osx - 2, osy - 2, 4, 4))
+
+        # 플레이어 위치 (밝은 십자)
+        ppx, ppy = m2s(px, py)
+        painter.setPen(QPen(C.PLAYER, 2.5))
+        s = 5
+        painter.drawLine(QPointF(ppx - s, ppy), QPointF(ppx + s, ppy))
+        painter.drawLine(QPointF(ppx, ppy - s), QPointF(ppx, ppy + s))
+
+    # ── 도형 헬퍼 ──────────────────────────────
+
+    def _draw_diamond(self, painter: QPainter, x: float, y: float, s: float, color: QColor, label: str = ""):
+        """◆ 다이아몬드 + 라벨 + 글로우."""
+        painter.setPen(QPen(color, 2.5))
+        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 50)))
+        path = QPainterPath()
+        path.moveTo(x, y - s)
+        path.lineTo(x + s, y)
+        path.lineTo(x, y + s)
+        path.lineTo(x - s, y)
+        path.closeSubpath()
+        painter.drawPath(path)
+        # 글로우
+        g = QRadialGradient(x, y, s * 2.5)
+        g.setColorAt(0, QColor(color.red(), color.green(), color.blue(), 40))
+        g.setColorAt(1, QColor(color.red(), color.green(), color.blue(), 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(g))
+        painter.drawEllipse(QPointF(x, y), s * 2.5, s * 2.5)
+        if label:
+            painter.setFont(self._font_small)
+            painter.setPen(QPen(color))
+            painter.drawText(QPointF(x + s + 4, y + 4), label)
+
+    def _draw_circle(self, painter: QPainter, x: float, y: float, s: float, color: QColor, label: str = ""):
+        """○ 원 + 라벨."""
+        painter.setPen(QPen(color, 2))
+        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 50)))
+        painter.drawEllipse(QPointF(x, y), s, s)
+        if label:
+            painter.setFont(self._font_small)
+            painter.setPen(QPen(color))
+            painter.drawText(QPointF(x + s + 3, y + 4), label)
+
+    def _draw_star(self, painter: QPainter, x: float, y: float, s: float, color: QColor, label: str = ""):
+        """✦ 별 모양 (4꼭지)."""
+        painter.setPen(QPen(color, 1.5))
+        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 80)))
+        path = QPainterPath()
+        # 4꼭지 별
+        inner = s * 0.4
+        for i in range(4):
+            angle_out = math.radians(i * 90 - 90)
+            angle_in = math.radians(i * 90 - 45)
+            ox = x + s * math.cos(angle_out)
+            oy = y + s * math.sin(angle_out)
+            ix = x + inner * math.cos(angle_in)
+            iy = y + inner * math.sin(angle_in)
+            if i == 0:
+                path.moveTo(ox, oy)
+            else:
+                path.lineTo(ox, oy)
+            path.lineTo(ix, iy)
+        path.closeSubpath()
+        painter.drawPath(path)
+        if label:
+            painter.setFont(self._font_small)
+            painter.setPen(QPen(color))
+            painter.drawText(QPointF(x + s + 3, y + 4), label)
+
+    def _draw_square(self, painter: QPainter, x: float, y: float, s: float, color: QColor):
+        """■ 사각형 (작은 마커)."""
+        painter.setPen(QPen(color, 1.5))
+        painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 100)))
+        painter.drawRect(QRectF(x - s, y - s, s * 2, s * 2))
+
+    # ── 정보 패널 ──────────────────────────────
+
+    def _draw_info(self, painter: QPainter, p):
+        margin = 8
+        w, h = 340, 58
+        rect = QRectF(margin, margin, w, h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(C.INFO_BG))
+        painter.drawRoundedRect(rect, 5, 5)
+
+        x0 = margin + 8
+        y0 = margin
+
+        # 1줄
+        painter.setFont(self._font_bold)
+        painter.setPen(QPen(C.TEXT))
+        diff = DIFFICULTY_NAMES.get(p.difficulty, "?")
+        painter.drawText(QPointF(x0, y0 + 14), f"{p.name or '---'}  [{diff}]")
+
+        # 2줄
+        painter.setFont(self._font)
+        area = AREA_NAMES.get(p.area_id, f"Area {p.area_id}")
+        boss = BOSS_AREAS.get(p.area_id, "")
+        txt = f"Act{p.act+1} {area}" + (f" [{boss}]" if boss else "")
+        painter.drawText(QPointF(x0, y0 + 30), txt)
+
+        # 3줄
+        painter.setFont(self._font_small)
+        painter.setPen(QPen(C.TEXT_DIM))
+        nm = len(self._reader.monsters)
+        nu = sum(1 for m in self._reader.monsters if m.is_unique)
+        no = len(self._reader.objects)
+        nr = sum(1 for r in self._reader.rooms if r.area_id == p.area_id)
+        painter.drawText(
+            QPointF(x0, y0 + 44),
+            f"({p.x},{p.y})  M:{nm}(U:{nu}) O:{no} R:{nr}",
+        )
+
+    # ── 스케일 조정 ──────────────────────────────
+
+    def set_scale(self, sx: float):
+        self._scale_x = max(2.0, min(60.0, sx))
+        self._scale_y = self._scale_x / 2
+
+
+def run_overlay():
+    reader = D2RMemoryReader()
+    if not reader.connect():
+        print("D2R.exe 연결 실패! 게임 실행 후 관리자 권한으로 재시도하세요.")
+        return
+
+    info = find_d2r_window()
+    if info:
+        print(f"D2R 윈도우: {info[2]}x{info[3]} at ({info[0]},{info[1]})")
+    else:
+        print("D2R 윈도우를 찾을 수 없음 — 기본 1920x1080")
+
+    app = QApplication(sys.argv)
+    overlay = FullscreenOverlay(reader, scale_x=3.3)
+    overlay.show()
+
+    print("오버레이 실행 중...")
+    print("  좌표가 안 맞으면 overlay.py에서 scale_x 값 조정 (기본 20.0)")
+    print("  값을 높이면 마커가 더 멀리, 낮추면 더 가까이 표시됩니다")
+
+    try:
+        app.exec()
+    finally:
+        reader.disconnect()
+
+
+if __name__ == "__main__":
+    run_overlay()

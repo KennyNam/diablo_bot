@@ -32,3 +32,6 @@ keyboard>=0.13.5
 
 # Notifications
 requests>=2.31.0
+
+# Memory Reading (Maphack)
+pymem>=1.14.0
