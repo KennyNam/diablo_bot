@@ -169,6 +169,18 @@ BOSS_AREAS = {
     132: "Baal",
 }
 
+# ── 퀘스트 보스 txtFileNo (몬스터) ─────────────────
+BOSS_MONSTER_IDS = {
+    156,   # Andariel
+    211,   # Duriel
+    242,   # Mephisto
+    243,   # Diablo
+    544,   # Baal (Throne)
+    570,   # Baal (Worldstone)
+    # Ubers
+    704, 705, 706, 707, 708, 709,
+}
+
 # ── 오브젝트 txtFileNo 분류 (검증된 ID만) ────────────
 
 # 워프포인트 (Act별 다양한 ID)
@@ -217,6 +229,68 @@ NPC_OBJECT_IDS = {
     267,   # Stash
     361,   # Larzuk's anvil
     397,   # Armor stand
+}
+
+
+# ── Hell 난이도 Area Level (alvl) ─────────────────
+# Normal/Nightmare는 가변적이지만 Hell은 고정. 주요 파밍 지역만.
+AREA_LEVELS_HELL = {
+    2: 67, 3: 68, 4: 68, 5: 68, 6: 69, 7: 69,      # Act1 야외
+    8: 79, 9: 77, 10: 69, 11: 73, 12: 85, 13: 77,   # Act1 던전
+    14: 69, 15: 73, 16: 85, 17: 80, 18: 83, 19: 85,  # Act1 던전
+    20: 75, 21: 75, 22: 76, 23: 77, 24: 78, 25: 79,  # Countess Tower
+    26: 69, 27: 69, 28: 69, 29: 69, 30: 70, 31: 71,  # Monastery/Jail
+    32: 72, 33: 72, 34: 72, 35: 73, 36: 73, 37: 75,  # Cathedral/Catacombs
+    38: 76, 39: 81,                                    # Tristram, Cow
+    41: 75, 42: 76, 43: 76, 44: 77, 45: 78, 46: 79,  # Act2 야외
+    47: 74, 48: 74, 49: 75, 50: 74, 51: 75,           # Act2 Sewers/Harem
+    52: 75, 53: 76, 54: 77,                            # Palace Cellar
+    55: 78, 56: 79, 57: 79, 58: 80, 59: 78, 60: 81,  # Act2 던전
+    61: 80, 62: 84, 63: 84, 64: 84, 65: 85,           # Maggot/Ancient Tunnels
+    66: 80, 67: 80, 68: 80, 69: 80, 70: 80, 71: 80, 72: 80,  # Tal Rasha Tombs
+    73: 73, 74: 79,                                    # Duriel/Arcane
+    76: 79, 77: 79, 78: 80, 79: 80, 80: 81, 81: 81,  # Act3 야외
+    82: 81, 83: 82, 84: 79, 85: 85, 86: 79, 87: 80,  # Kurast/Travincal
+    88: 81, 89: 81, 90: 81, 91: 81,                   # Flayer/Swampy
+    92: 81, 93: 82, 94: 80, 95: 81, 96: 81,           # Sewer/Temple
+    97: 81, 98: 81, 99: 81,                            # Temples
+    100: 83, 101: 83, 102: 83,                         # Durance of Hate
+    104: 82, 105: 83, 106: 84, 107: 85, 108: 85,      # Act4
+    110: 80, 111: 81, 112: 82, 113: 82, 114: 83,      # Act5
+    115: 83, 116: 84, 117: 83, 118: 84, 119: 84,      # Act5
+    120: 87, 121: 83, 122: 83, 123: 84, 124: 85,      # Nihlathak/Halls
+    125: 85, 126: 85, 127: 85,                         # Red portals
+    128: 85, 129: 85, 130: 85, 131: 85, 132: 85,      # WSK/Throne/Baal
+}
+
+# ── 인기 루워 베이스 아이템 txtFileNo (D2R, d2r-mapview Item.ahk 기준) ──
+# 무기
+NOTABLE_BASE_ITEMS = {
+    # 폴암/창
+    255: "Thresher",
+    258: "Giant Thresher",
+    256: "Cryptic Axe",
+    257: "Great Poleaxe",
+    # 검/둔기
+    29:  "Crystal Sword",
+    21:  "Flail",
+    200: "Berserker Axe",
+    # 방패
+    447: "Monarch",
+    # 갑옷
+    443: "Archon Plate",
+    429: "Dusk Shroud",
+    430: "Wyrmhide",
+    431: "Scarab Husk",
+    437: "Balrog Skin",
+    # 성기사 방패
+    498: "Sacred Targe",
+    499: "Sacred Rondache",
+    500: "Kurast Shield",
+    501: "Zakarum Shield",
+    502: "Vortex Shield",
+    # 투구
+    421: "Diadem",
 }
 
 

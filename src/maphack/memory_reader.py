@@ -85,8 +85,9 @@ ROOM1_UNIT_FIRST = 0xA8     # uint64
 ROOM1_NEXT_PTR = 0xB0       # uint64
 
 # DrlgRoom2
-ROOM2_ROOMS_NEAR_PTR = 0x10 # uint64
-ROOM2_NEXT_PTR = 0x48       # uint64
+ROOM2_ROOMS_NEAR_COUNT = 0x08  # uint32 (인접 Room2 개수)
+ROOM2_ROOMS_NEAR_PTR = 0x10   # uint64 (인접 Room2* 배열 포인터)
+ROOM2_NEXT_PTR = 0x48         # uint64
 ROOM2_ROOM1_PTR = 0x58      # uint64
 ROOM2_POS_X = 0x60          # uint32
 ROOM2_POS_Y = 0x64          # uint32
@@ -99,9 +100,31 @@ ROOM2_LEVEL_PTR = 0x90      # uint64
 LEVEL_ID = 0x1F8            # uint32
 
 # MonsterData
-MONSTER_FLAG = 0x1A          # uint8
+MONSTER_FLAG = 0x1A          # uint8  (0x02=Champion, 0x04=Unique, 0x08=SuperUnique)
 MONSTER_ENCHANTS = 0x20      # uint8[9]
 MONSTER_UNIQUE_NO = 0x2A     # uint16
+
+# StatList 구조체 (base + full 두 세트)
+STAT_LIST_BASE_STAT = 0x30    # uint64 → base Stat 배열
+STAT_LIST_BASE_COUNT = 0x38   # uint16
+STAT_LIST_FULL_STAT = 0x88    # uint64 → full Stat 배열
+STAT_LIST_FULL_COUNT = 0x90   # uint16
+STAT_LIST_NEXT = 0x08         # uint64 → 다음 StatList (링크드 리스트)
+# 각 Stat 엔트리 (8 bytes)
+STAT_ENTRY_SIZE = 8
+STAT_LAYER = 0x00            # uint16
+STAT_ID = 0x02               # uint16
+STAT_VALUE = 0x04            # int32
+
+# 주요 Stat ID
+STAT_LEVEL = 12
+STAT_FIRE_RES = 39
+STAT_LIGHTNING_RES = 41
+STAT_COLD_RES = 43
+STAT_POISON_RES = 45
+STAT_PHYS_RES = 36
+STAT_MAGIC_RES = 37
+STAT_ITEM_NUMSOCKETS = 194
 
 # Map seed (obfuscated)
 SEED_CHECK_OFFSET = 0x110
@@ -128,7 +151,10 @@ UI_WAYPOINT = 0x13
 UI_PARTY = 0x15
 UI_MERCENARY = 0x1E
 
-from src.maphack.area_data import classify_object, WAYPOINT_IDS, PORTAL_IDS, EXIT_IDS, SHRINE_IDS, CHEST_IDS
+from src.maphack.area_data import (
+    classify_object, WAYPOINT_IDS, PORTAL_IDS, EXIT_IDS, SHRINE_IDS, CHEST_IDS,
+    BOSS_MONSTER_IDS, BOSS_AREAS, NOTABLE_BASE_ITEMS,
+)
 
 # Pattern signatures (현재 D2R 버전 대응: 바이트3 와일드카드)
 PATTERNS = {
@@ -168,11 +194,31 @@ class MapMonsterInfo:
     txt_file_no: int = 0
     mode: int = 0
     is_unique: bool = False
+    is_champion: bool = False
+    is_super_unique: bool = False
+    is_boss: bool = False        # 퀘스트 보스 (Andariel, Duriel 등)
+    level: int = 0
+    immunities: list[str] = None  # ["fire","cold","light","poison","phys","magic"]
     enchants: list[int] = None
 
     def __post_init__(self):
         if self.enchants is None:
             self.enchants = []
+        if self.immunities is None:
+            self.immunities = []
+
+    @property
+    def monster_rank(self) -> str:
+        """몬스터 등급 문자열."""
+        if self.is_boss:
+            return "Boss"
+        if self.is_super_unique:
+            return "SUnique"
+        if self.is_unique:
+            return "Unique"
+        if self.is_champion:
+            return "Champion"
+        return "Normal"
 
 
 @dataclass
@@ -207,6 +253,69 @@ class MapObjectInfo:
         return self.txt_file_no in CHEST_IDS
 
 
+# 아이템 txtFileNo (D2R 기준: 클래식 대비 +10)
+ITEM_SMALL_CHARM = 613
+ITEM_LARGE_CHARM = 614
+ITEM_GRAND_CHARM = 615
+ITEM_RUNE_BASE = 620       # 620~652 = 룬 (El~Zod, D2R 기준)
+
+CHARM_IDS = {ITEM_SMALL_CHARM, ITEM_LARGE_CHARM, ITEM_GRAND_CHARM}
+CHARM_NAMES = {
+    ITEM_SMALL_CHARM: "Small Charm",
+    ITEM_LARGE_CHARM: "Large Charm",
+    ITEM_GRAND_CHARM: "Grand Charm",
+}
+
+RUNE_NAMES = {
+    620: "El", 621: "Eld", 622: "Tir", 623: "Nef", 624: "Eth",
+    625: "Ith", 626: "Tal", 627: "Ral", 628: "Ort", 629: "Thul",
+    630: "Amn", 631: "Sol", 632: "Shael", 633: "Dol", 634: "Hel",
+    635: "Io", 636: "Lum", 637: "Ko", 638: "Fal", 639: "Lem",
+    640: "Pul", 641: "Um", 642: "Mal", 643: "Ist", 644: "Gul",
+    645: "Vex", 646: "Ohm", 647: "Lo", 648: "Sur", 649: "Ber",
+    650: "Jah", 651: "Cham", 652: "Zod",
+}
+
+
+@dataclass
+class MapItemInfo:
+    """바닥에 떨어진 아이템."""
+    x: int = 0
+    y: int = 0
+    txt_file_no: int = 0
+    quality: int = 0   # 1=inferior,2=normal,3=superior,4=magic,5=set,6=rare,7=unique
+    sockets: int = 0
+
+    @property
+    def is_charm(self) -> bool:
+        return self.txt_file_no in CHARM_IDS
+
+    @property
+    def is_rune(self) -> bool:
+        return ITEM_RUNE_BASE <= self.txt_file_no <= 652
+
+    @property
+    def is_notable_base(self) -> bool:
+        return self.txt_file_no in NOTABLE_BASE_ITEMS
+
+    @property
+    def display_name(self) -> str:
+        if self.is_charm:
+            return CHARM_NAMES.get(self.txt_file_no, "Charm")
+        if self.is_rune:
+            name = RUNE_NAMES.get(self.txt_file_no, "Rune")
+            num = self.txt_file_no - ITEM_RUNE_BASE + 1
+            return f"{name}(#{num})"
+        base_name = NOTABLE_BASE_ITEMS.get(self.txt_file_no, "")
+        if base_name and self.sockets > 0:
+            return f"{base_name} {self.sockets}S"
+        if base_name:
+            return base_name
+        if self.sockets > 0:
+            return f"{self.sockets}S"
+        return ""
+
+
 @dataclass
 class PresetUnitInfo:
     """Room2에서 읽은 고정 오브젝트 (방문 안 한 방 포함)."""
@@ -215,6 +324,7 @@ class PresetUnitInfo:
     txt_file_no: int = 0
     unit_type: int = 0   # 1=monster, 2=object, 5=tile/warp
     area_id: int = 0
+    dest_area_id: int = 0  # type=5 타일 출구의 목적지 Area ID
 
 # PresetUnit 오프셋 (0x30 bytes per node)
 PRESET_TXT = 0x04       # uint32
@@ -291,6 +401,7 @@ class D2RMemoryReader:
         self._player = PlayerInfo()
         self._monsters: list[MapMonsterInfo] = []
         self._objects: list[MapObjectInfo] = []
+        self._items: list[MapItemInfo] = []
         self._rooms: list[RoomInfo] = []
         self._preset_units: list[PresetUnitInfo] = []
         self._ui_state = UIState()
@@ -315,6 +426,10 @@ class D2RMemoryReader:
     @property
     def rooms(self) -> list[RoomInfo]:
         return self._rooms
+
+    @property
+    def items(self) -> list[MapItemInfo]:
+        return self._items
 
     @property
     def preset_units(self) -> list[PresetUnitInfo]:
@@ -635,9 +750,10 @@ class D2RMemoryReader:
         # 방 구조 (전체 맵)
         self._read_rooms()
 
-        # 몬스터 + 오브젝트: HashTable + Room unit 리스트 모두 수집
+        # 몬스터 + 오브젝트 + 아이템: HashTable 수집
         self._monsters.clear()
         self._objects.clear()
+        self._items.clear()
         self._seen_unit_addrs: set[int] = set()
 
         # 1) HashTable (기본)
@@ -648,6 +764,10 @@ class D2RMemoryReader:
         self._read_unit_hash_table(
             self._hash_table_addr + HASH_OBJECT_OFFSET,
             self._on_object_unit,
+        )
+        self._read_unit_hash_table(
+            self._hash_table_addr + HASH_ITEM_OFFSET,
+            self._on_item_unit,
         )
 
         # Room unit 리스트는 불안정하여 비활성화 (PresetUnit으로 대체)
@@ -745,6 +865,9 @@ class D2RMemoryReader:
                     self._read_preset_units(room2, rx, ry, area)
                 room2 = self._read_uint64(room2 + ROOM2_NEXT_PTR)
 
+        # 3) Room2Near 실패한 타일 출구 → 공간 기반 fallback
+        self._resolve_exit_destinations()
+
     def _read_preset_units(self, room2: int, rx: int, ry: int, area: int):
         """Room2의 PresetUnit 링크드 리스트 읽기."""
         preset = self._read_uint64(room2 + 0x98)
@@ -756,12 +879,57 @@ class D2RMemoryReader:
             py = self._read_uint32(preset + PRESET_POS_Y)
             pu_type = self._read_uint32(preset + PRESET_TYPE)
             if txt is not None and px is not None and py is not None:
+                dest_area = 0
+                if (pu_type or 0) == PRESET_TYPE_TILE:
+                    dest_area = self._find_dest_area(room2, area)
                 self._preset_units.append(PresetUnitInfo(
                     x=rx * 5 + px, y=ry * 5 + py,
                     txt_file_no=txt, unit_type=pu_type or 0,
-                    area_id=area,
+                    area_id=area, dest_area_id=dest_area,
                 ))
             preset = self._read_uint64(preset + PRESET_NEXT)
+
+    def _find_dest_area(self, room2: int, current_area: int) -> int:
+        """Room2Near에서 현재 Area와 다른 인접 Area ID를 찾아 반환."""
+        count = self._read_uint32(room2 + ROOM2_ROOMS_NEAR_COUNT)
+        if not count or count > 20:
+            return 0
+        arr_ptr = self._read_uint64(room2 + ROOM2_ROOMS_NEAR_PTR)
+        if not arr_ptr:
+            return 0
+        for i in range(count):
+            near_r2 = self._read_uint64(arr_ptr + i * 8)
+            if not near_r2:
+                continue
+            level_ptr = self._read_uint64(near_r2 + ROOM2_LEVEL_PTR)
+            if not level_ptr:
+                continue
+            near_area = self._read_uint32(level_ptr + LEVEL_ID)
+            if near_area and near_area != current_area:
+                return near_area
+        return 0
+
+    def _resolve_exit_destinations(self):
+        """Room2Near로 목적지를 못 찾은 타일 출구에 대해 공간적으로 인접 Area를 찾음."""
+        unresolved = [pu for pu in self._preset_units
+                      if pu.unit_type == PRESET_TYPE_TILE and pu.dest_area_id == 0]
+        if not unresolved:
+            return
+        for pu in unresolved:
+            best_dist = float('inf')
+            best_area = 0
+            for room in self._rooms:
+                if room.area_id == pu.area_id:
+                    continue
+                # 출구와 방 경계 사이의 최소 거리
+                cx = max(room.world_x, min(pu.x, room.world_x + room.world_w))
+                cy = max(room.world_y, min(pu.y, room.world_y + room.world_h))
+                dist = abs(pu.x - cx) + abs(pu.y - cy)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_area = room.area_id
+            if best_area and best_dist < 150:
+                pu.dest_area_id = best_area
 
     def _read_room_units(self):
         """모든 Room1의 unit 리스트를 읽어서 먼 방의 유닛도 수집."""
@@ -801,6 +969,43 @@ class D2RMemoryReader:
                 next_ptr = self._read_uint64(ptr + UNIT_NEXT_PTR)
                 ptr = next_ptr if next_ptr else 0
 
+    def _scan_stat_array(self, stat_arr: int, stat_count: int,
+                         wanted: set[int]) -> dict[int, int]:
+        """Stat 배열에서 원하는 stat ID만 추출."""
+        result: dict[int, int] = {}
+        if not stat_arr or not stat_count or stat_count > 500:
+            return result
+        data = self._read_bytes(stat_arr, stat_count * STAT_ENTRY_SIZE)
+        if not data:
+            return result
+        for i in range(stat_count):
+            off = i * STAT_ENTRY_SIZE
+            if off + 8 > len(data):
+                break
+            sid = int.from_bytes(data[off + 2:off + 4], 'little')
+            if sid in wanted:
+                val = int.from_bytes(data[off + 4:off + 8], 'little', signed=True)
+                result[sid] = val
+        return result
+
+    def _read_unit_stats(self, addr: int) -> dict[int, int]:
+        """UnitAny → StatList → base/full 양쪽 Stat 배열에서 주요 스탯 읽기."""
+        result: dict[int, int] = {}
+        stat_list_ptr = self._read_uint64(addr + UNIT_STAT_LIST_PTR)
+        if not stat_list_ptr:
+            return result
+        wanted = {STAT_LEVEL, STAT_FIRE_RES, STAT_LIGHTNING_RES,
+                  STAT_COLD_RES, STAT_POISON_RES, STAT_PHYS_RES, STAT_MAGIC_RES}
+        # base stats (0x30/0x38)
+        arr = self._read_uint64(stat_list_ptr + STAT_LIST_BASE_STAT)
+        cnt = self._read_uint16(stat_list_ptr + STAT_LIST_BASE_COUNT)
+        result.update(self._scan_stat_array(arr, cnt, wanted))
+        # full stats (0x88/0x90)
+        arr = self._read_uint64(stat_list_ptr + STAT_LIST_FULL_STAT)
+        cnt = self._read_uint16(stat_list_ptr + STAT_LIST_FULL_COUNT)
+        result.update(self._scan_stat_array(arr, cnt, wanted))
+        return result
+
     def _on_monster_unit(self, addr: int):
         unit_type = self._read_uint32(addr + UNIT_TYPE)
         if unit_type != 1:
@@ -821,19 +1026,45 @@ class D2RMemoryReader:
         y = self._read_uint16(path_ptr + PATH_POS_Y) or 0
 
         is_unique = False
+        is_champion = False
+        is_super_unique = False
+        is_boss = txt_no in BOSS_MONSTER_IDS
         enchants = []
         union_ptr = self._read_uint64(addr + UNIT_UNION_PTR)
         if union_ptr:
             flag = self._read_uint8(union_ptr + MONSTER_FLAG)
             if flag:
-                is_unique = (flag & 0x0E) != 0
+                is_champion = bool(flag & 0x02)
+                is_unique = bool(flag & 0x04)
+                is_super_unique = bool(flag & 0x08)
             enc_data = self._read_bytes(union_ptr + MONSTER_ENCHANTS, 9)
             if enc_data:
                 enchants = [b for b in enc_data if b != 0]
+        # 보스 Area에서 유니크/슈퍼유니크 → 보스 취급 (txtFileNo 불일치 대비)
+        if not is_boss and self._player.area_id in BOSS_AREAS:
+            if is_super_unique or is_unique:
+                is_boss = True
+
+        # 스탯 읽기 (유니크/보스만 — 성능)
+        level = 0
+        immunities = []
+        if is_unique or is_super_unique or is_boss or is_champion:
+            stats = self._read_unit_stats(addr)
+            level = stats.get(STAT_LEVEL, 0)
+            imm_map = [
+                (STAT_FIRE_RES, "F"), (STAT_COLD_RES, "C"),
+                (STAT_LIGHTNING_RES, "L"), (STAT_POISON_RES, "P"),
+                (STAT_PHYS_RES, "S"), (STAT_MAGIC_RES, "M"),
+            ]
+            for sid, tag in imm_map:
+                if stats.get(sid, 0) >= 100:
+                    immunities.append(tag)
 
         self._monsters.append(MapMonsterInfo(
             x=x, y=y, txt_file_no=txt_no, mode=mode,
-            is_unique=is_unique, enchants=enchants,
+            is_unique=is_unique, is_champion=is_champion,
+            is_super_unique=is_super_unique, is_boss=is_boss,
+            level=level, immunities=immunities, enchants=enchants,
         ))
 
     def _on_object_unit(self, addr: int):
@@ -852,3 +1083,73 @@ class D2RMemoryReader:
         y = self._read_uint32(path_ptr + STATIC_POS_Y) or 0
 
         self._objects.append(MapObjectInfo(x=x, y=y, txt_file_no=txt_no, mode=mode))
+
+    # Item quality offsets (ItemData)
+    ITEM_QUALITY_OFFSET = 0x00  # uint32 in ItemData struct
+
+    def _on_item_unit(self, addr: int):
+        unit_type = self._read_uint32(addr + UNIT_TYPE)
+        if unit_type != 4:
+            return
+        mode = self._read_uint32(addr + UNIT_MODE)
+        if mode != 3 and mode != 5:  # 3=on ground, 5=dropping
+            return
+        txt_no = self._read_uint32(addr + UNIT_TXT_FILE_NO)
+        if txt_no is None:
+            return
+
+        is_charm_rune = txt_no in CHARM_IDS or (ITEM_RUNE_BASE <= txt_no <= 652)
+        is_base = txt_no in NOTABLE_BASE_ITEMS
+
+        # 소켓 수 읽기 (참/룬이 아닌 아이템)
+        sockets = 0
+        if not is_charm_rune:
+            sockets = self._read_item_sockets(addr)
+            if sockets == 0 and not is_base:
+                return  # 참/룬도 아니고 소켓도 없고 주요 베이스도 아니면 스킵
+
+        path_ptr = self._read_uint64(addr + UNIT_PATH_PTR)
+        if not path_ptr:
+            return
+        # Items use StaticPath
+        x = self._read_uint32(path_ptr + STATIC_POS_X) or 0
+        y = self._read_uint32(path_ptr + STATIC_POS_Y) or 0
+        # 좌표가 0이거나 비정상이면 스킵 (인벤토리/스태시 잔여 데이터)
+        if x == 0 or y == 0:
+            return
+        # 플레이어 근처만 (맨해튼 거리 200 이내)
+        px, py = self._player.x, self._player.y
+        if px and py and (abs(x - px) + abs(y - py)) > 200:
+            return
+
+        quality = 0
+        union_ptr = self._read_uint64(addr + UNIT_UNION_PTR)
+        if union_ptr:
+            quality = self._read_uint32(union_ptr + self.ITEM_QUALITY_OFFSET) or 0
+
+        self._items.append(MapItemInfo(
+            x=x, y=y, txt_file_no=txt_no, quality=quality, sockets=sockets,
+        ))
+
+    def _read_item_sockets(self, addr: int) -> int:
+        """아이템 StatList에서 소켓 수(stat 194) 읽기. base/full + 링크드 리스트 탐색."""
+        wanted = {STAT_ITEM_NUMSOCKETS}
+        stat_list_ptr = self._read_uint64(addr + UNIT_STAT_LIST_PTR)
+        visited = set()
+        while stat_list_ptr and stat_list_ptr not in visited and len(visited) < 5:
+            visited.add(stat_list_ptr)
+            # base stats (0x30/0x38)
+            arr = self._read_uint64(stat_list_ptr + STAT_LIST_BASE_STAT)
+            cnt = self._read_uint16(stat_list_ptr + STAT_LIST_BASE_COUNT)
+            found = self._scan_stat_array(arr, cnt, wanted)
+            if STAT_ITEM_NUMSOCKETS in found:
+                return found[STAT_ITEM_NUMSOCKETS]
+            # full stats (0x88/0x90)
+            arr = self._read_uint64(stat_list_ptr + STAT_LIST_FULL_STAT)
+            cnt = self._read_uint16(stat_list_ptr + STAT_LIST_FULL_COUNT)
+            found = self._scan_stat_array(arr, cnt, wanted)
+            if STAT_ITEM_NUMSOCKETS in found:
+                return found[STAT_ITEM_NUMSOCKETS]
+            # 다음 StatList로
+            stat_list_ptr = self._read_uint64(stat_list_ptr + STAT_LIST_NEXT)
+        return 0

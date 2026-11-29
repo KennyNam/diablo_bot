@@ -23,3 +23,12 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Docs (개인 자료, 개발 메모, 외부 도구 아카이브)
+docs/
+
+# External tools (바이너리, DLL 포함)
+tools/
+
+# Prompt memos
+prompt/

@@ -25,8 +25,11 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo, PRESET_TYPE_TILE
-from src.maphack.area_data import AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS, classify_object, QUEST_LABELS
+from src.maphack.memory_reader import D2RMemoryReader, MapMonsterInfo, MapObjectInfo, MapItemInfo, PRESET_TYPE_TILE
+from src.maphack.area_data import (
+    AREA_NAMES, DIFFICULTY_NAMES, BOSS_AREAS, classify_object, QUEST_LABELS,
+    TOWN_AREAS, AREA_LEVELS_HELL,
+)
 
 
 # ── 색상 ──────────────────────────────────
@@ -37,12 +40,36 @@ class C:
     WAYPOINT = QColor(0, 200, 255, 255)
     PORTAL   = QColor(200, 100, 255, 255)
     EXIT     = QColor(255, 255, 0, 255)
+    EXIT_UP  = QColor(100, 255, 100, 255)   # 위로 (이전 지역)
+    EXIT_DN  = QColor(255, 140, 40, 255)    # 아래로 (다음 지역)
+    BOSS     = QColor(255, 0, 0, 255)       # 퀘스트 보스
+    SUPER_U  = QColor(255, 215, 0, 255)     # 슈퍼 유니크 (금색)
+    CHAMPION = QColor(100, 150, 255, 255)   # 챔피언 (파란)
+    CHARM    = QColor(0, 255, 0, 255)       # 참
+    RUNE     = QColor(255, 165, 0, 255)     # 룬 (주황)
+    BASE     = QColor(200, 200, 255, 255)   # 주요 베이스 아이템 (연보라)
     SHRINE   = QColor(100, 255, 100, 220)
     CHEST    = QColor(255, 215, 0, 220)
     OBJECT   = QColor(150, 150, 150, 80)
     INFO_BG  = QColor(0, 0, 0, 170)
     TEXT     = QColor(255, 255, 255, 230)
     TEXT_DIM = QColor(180, 180, 180, 200)
+
+
+def _exit_label_and_color(current_area: int, dest_area: int) -> tuple[str, QColor]:
+    """출구 목적지 Area ID로 라벨(이름+방향)과 색상을 결정."""
+    if not dest_area:
+        return "Exit", C.EXIT
+
+    name = AREA_NAMES.get(dest_area, f"Area {dest_area}")
+    # 마을이면 항상 ↑
+    if dest_area in TOWN_AREAS:
+        return f"{name}", C.EXIT_UP
+    # Area ID 비교: 낮으면 ↑ (이전 지역), 높으면 ↓ (다음 지역)
+    if dest_area < current_area:
+        return f"{name}", C.EXIT_UP
+    else:
+        return f"{name}", C.EXIT_DN
 
 
 def find_d2r_window() -> tuple[int, int, int, int] | None:
@@ -106,8 +133,22 @@ class FullscreenOverlay(QWidget):
         if info:
             gx, gy, self._game_w, self._game_h = info
             self.setGeometry(gx, gy, self._game_w, self._game_h)
+            if not self.isVisible():
+                self.show()
+        else:
+            # D2R 윈도우 없음 → 오버레이 숨기기 + 데이터 초기화
+            if self.isVisible():
+                self.hide()
+            self._reader._player = type(self._reader._player)()
+            self._reader._monsters.clear()
+            self._reader._objects.clear()
+            self._reader._items.clear()
+            self._reader._rooms.clear()
+            self._reader._preset_units.clear()
 
     def _on_tick(self):
+        if not self.isVisible():
+            return
         try:
             self._reader.update()
         except Exception:
@@ -139,21 +180,25 @@ class FullscreenOverlay(QWidget):
             painter.end()
             return
 
-        # 레이어: 방 → preset → 오브젝트 → 몬스터 → 플레이어
+        # 레이어: 방 → preset → 오브젝트 → 아이템 → 몬스터 → 플레이어
         self._draw_rooms(painter, p.x, p.y, p.area_id)
 
         # PresetUnit (원거리 오브젝트 + 출구/워프)
         for pu in self._reader.preset_units:
             if pu.area_id == p.area_id:
-                self._draw_preset(painter, pu, p.x, p.y)
+                self._draw_preset(painter, pu, p.x, p.y, p.area_id)
 
         for obj in self._reader.objects:
             self._draw_object(painter, obj, p.x, p.y)
+
+        for item in self._reader.items:
+            self._draw_item(painter, item, p.x, p.y)
 
         for mon in self._reader.monsters:
             self._draw_monster(painter, mon, p.x, p.y)
 
         self._draw_player(painter)
+        self._draw_exit_arrows(painter, p.x, p.y, p.area_id)
         self._draw_minimap(painter, p.x, p.y, p.area_id)
 
         painter.end()
@@ -215,10 +260,35 @@ class FullscreenOverlay(QWidget):
         if not self._on_screen(sx, sy):
             return
 
-        if m.is_unique:
-            # ▲ 주황 삼각 + 글로우
+        if m.is_boss:
+            # ★ 퀘스트 보스: 큰 빨간 별 + 강한 글로우
+            s = 12
+            color = C.BOSS
+            self._draw_star(painter, sx, sy, s, color)
+            g = QRadialGradient(sx, sy, s * 3)
+            g.setColorAt(0, QColor(255, 0, 0, 70))
+            g.setColorAt(1, QColor(255, 0, 0, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(g))
+            painter.drawEllipse(QPointF(sx, sy), s * 3, s * 3)
+            self._draw_monster_label(painter, sx, sy, s, m, color)
+        elif m.is_super_unique:
+            # ★ 슈퍼유니크: 금색 별
+            s = 10
+            color = C.SUPER_U
+            self._draw_star(painter, sx, sy, s, color)
+            g = QRadialGradient(sx, sy, s * 2.5)
+            g.setColorAt(0, QColor(255, 215, 0, 50))
+            g.setColorAt(1, QColor(255, 215, 0, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(g))
+            painter.drawEllipse(QPointF(sx, sy), s * 2.5, s * 2.5)
+            self._draw_monster_label(painter, sx, sy, s, m, color)
+        elif m.is_unique:
+            # ▲ 유니크(랜덤보스): 주황 삼각
             s = 8
-            painter.setPen(QPen(C.UNIQUE, 2))
+            color = C.UNIQUE
+            painter.setPen(QPen(color, 2))
             painter.setBrush(QBrush(QColor(255, 170, 0, 90)))
             tri = QPainterPath()
             tri.moveTo(sx, sy - s)
@@ -226,30 +296,102 @@ class FullscreenOverlay(QWidget):
             tri.lineTo(sx + s, sy + s * 0.6)
             tri.closeSubpath()
             painter.drawPath(tri)
-            # 글로우
             g = QRadialGradient(sx, sy, s * 2.5)
             g.setColorAt(0, QColor(255, 170, 0, 50))
             g.setColorAt(1, QColor(255, 170, 0, 0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(g))
             painter.drawEllipse(QPointF(sx, sy), s * 2.5, s * 2.5)
+            self._draw_monster_label(painter, sx, sy, s, m, color)
+        elif m.is_champion:
+            # ◆ 챔피언: 파란 다이아
+            s = 6
+            color = C.CHAMPION
+            painter.setPen(QPen(color, 2))
+            painter.setBrush(QBrush(QColor(100, 150, 255, 90)))
+            path = QPainterPath()
+            path.moveTo(sx, sy - s); path.lineTo(sx + s, sy)
+            path.lineTo(sx, sy + s); path.lineTo(sx - s, sy)
+            path.closeSubpath()
+            painter.drawPath(path)
         else:
-            # ● 빨간 원
+            # ● 일반: 빨간 원
             s = 4
             painter.setPen(QPen(QColor(180, 0, 0), 1))
             painter.setBrush(QBrush(C.MONSTER))
             painter.drawEllipse(QPointF(sx, sy), s, s)
 
+    def _draw_monster_label(self, painter: QPainter, sx: float, sy: float, s: float,
+                            m: MapMonsterInfo, color: QColor):
+        """유니크 이상 몬스터 옆에 레벨 + 면역 표시."""
+        parts = []
+        if m.level:
+            parts.append(f"L{m.level}")
+        if m.immunities:
+            parts.append("/".join(m.immunities))
+        if not parts:
+            return
+        label = " ".join(parts)
+        painter.setFont(self._font_small)
+        painter.setPen(QPen(color))
+        painter.drawText(QPointF(sx + s + 4, sy + 4), label)
+
+    # ── 바닥 아이템 ──────────────────────────────
+
+    # 아이템 품질 → 색상
+    _QUALITY_COLORS = {
+        1: QColor(150, 150, 150, 255),  # inferior (회색)
+        2: QColor(255, 255, 255, 255),  # normal (흰색)
+        3: QColor(255, 255, 255, 255),  # superior (흰색)
+        4: QColor(100, 100, 255, 255),  # magic (파랑)
+        5: QColor(0, 200, 0, 255),      # set (녹색)
+        6: QColor(255, 255, 100, 255),  # rare (노랑)
+        7: QColor(200, 150, 50, 255),   # unique (금색)
+        8: QColor(255, 160, 0, 255),    # crafted (주황)
+    }
+
+    def _draw_item(self, painter: QPainter, item: MapItemInfo, px: int, py: int):
+        sx, sy = self._g2s(item.x, item.y, px, py)
+        if not self._on_screen(sx, sy):
+            return
+        name = item.display_name
+        if not name:
+            return
+
+        # 색상 결정
+        if item.is_charm:
+            color = C.CHARM
+        elif item.is_rune:
+            color = C.RUNE
+        elif item.is_notable_base:
+            color = C.BASE
+        else:
+            # 소켓 아이템: 품질별 색상
+            color = self._QUALITY_COLORS.get(item.quality, QColor(255, 255, 255, 255))
+
+        # 배경 박스 + 텍스트
+        painter.setFont(self._font_bold)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(name)
+        th = fm.height()
+        bx, by = sx - tw / 2 - 3, sy - th - 6
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(0, 0, 0, 180)))
+        painter.drawRoundedRect(QRectF(bx, by, tw + 6, th + 4), 3, 3)
+        painter.setPen(QPen(color))
+        painter.drawText(QPointF(bx + 3, by + th), name)
+
     # ── PresetUnit (원거리 + 출구) ──────────────
 
-    def _draw_preset(self, painter: QPainter, pu, px: int, py: int):
+    def _draw_preset(self, painter: QPainter, pu, px: int, py: int, player_area: int = 0):
         sx, sy = self._g2s(pu.x, pu.y, px, py)
         if not self._on_screen(sx, sy, margin=2000):
             return
 
         if pu.unit_type == PRESET_TYPE_TILE:
-            # 출구/워프 타일: 큰 노란 다이아몬드
-            self._draw_diamond(painter, sx, sy, 12, C.EXIT, "Exit")
+            # 출구 타일: 목적지 이름 + 방향 색상
+            label, color = _exit_label_and_color(player_area or pu.area_id, pu.dest_area_id)
+            self._draw_diamond(painter, sx, sy, 12, color, label)
         elif pu.unit_type == 2:
             cat = classify_object(pu.txt_file_no)
             if cat == "waypoint":
@@ -285,6 +427,76 @@ class FullscreenOverlay(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(C.OBJECT))
             painter.drawEllipse(QPointF(sx, sy), 3, 3)
+
+    # ── 화면 가장자리 방향 화살표 ──────────────
+
+    def _draw_exit_arrows(self, painter: QPainter, px: int, py: int, player_area: int):
+        """화면 밖의 출구를 가장자리에 화살표 + 이름 + 거리로 표시."""
+        margin = 50  # 화면 가장자리 여백
+        for pu in self._reader.preset_units:
+            if pu.area_id != player_area or pu.unit_type != PRESET_TYPE_TILE:
+                continue
+            sx, sy = self._g2s(pu.x, pu.y, px, py)
+            # 화면 안에 있으면 이미 다이아몬드로 표시되므로 스킵
+            if self._on_screen(sx, sy, margin=0):
+                continue
+
+            label, color = _exit_label_and_color(player_area, pu.dest_area_id)
+            # 거리 (서브타일)
+            dist = int(((pu.x - px) ** 2 + (pu.y - py) ** 2) ** 0.5)
+
+            # 화면 가장자리로 클램프
+            cx = self._game_w / 2
+            cy = self._game_h / 2
+            dx = sx - cx
+            dy = sy - cy
+            if dx == 0 and dy == 0:
+                continue
+            # 화면 비율에 맞게 스케일
+            scale_x = (self._game_w / 2 - margin) / max(abs(dx), 1)
+            scale_y = (self._game_h / 2 - margin) / max(abs(dy), 1)
+            scale = min(scale_x, scale_y, 1.0)
+            ax = cx + dx * scale
+            ay = cy + dy * scale
+
+            # 화살표 방향 (각도)
+            angle = math.atan2(dy, dx)
+
+            # 화살표 삼각형
+            s = 10
+            p1x = ax + s * math.cos(angle)
+            p1y = ay + s * math.sin(angle)
+            p2x = ax + s * 0.7 * math.cos(angle + 2.5)
+            p2y = ay + s * 0.7 * math.sin(angle + 2.5)
+            p3x = ax + s * 0.7 * math.cos(angle - 2.5)
+            p3y = ay + s * 0.7 * math.sin(angle - 2.5)
+
+            painter.setPen(QPen(color, 2))
+            painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 180)))
+            tri = QPainterPath()
+            tri.moveTo(p1x, p1y)
+            tri.lineTo(p2x, p2y)
+            tri.lineTo(p3x, p3y)
+            tri.closeSubpath()
+            painter.drawPath(tri)
+
+            # 라벨 (화살표 안쪽에)
+            lx = ax - s * 1.5 * math.cos(angle)
+            ly = ay - s * 1.5 * math.sin(angle)
+            painter.setFont(self._font_small)
+            painter.setPen(QPen(color))
+            text = f"{label} ({dist})"
+            fm = painter.fontMetrics()
+            tw = fm.horizontalAdvance(text)
+            # 텍스트 위치 조정 (화면 밖으로 나가지 않게)
+            tx = max(4, min(lx - tw / 2, self._game_w - tw - 4))
+            ty = max(12, min(ly + 4, self._game_h - 4))
+            # 배경
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(0, 0, 0, 160)))
+            painter.drawRoundedRect(QRectF(tx - 2, ty - 11, tw + 4, 14), 2, 2)
+            painter.setPen(QPen(color))
+            painter.drawText(QPointF(tx, ty), text)
 
     # ── 미니맵 (좌하단, 전체 던전 + 다른 Area 포함) ──
 
@@ -356,7 +568,7 @@ class FullscreenOverlay(QWidget):
 
         # 방별 내용물 분류 → 방 색상 결정
         room_contents: dict[tuple[int,int], str] = {}  # (rx,ry) → best category
-        priority = {"quest": 6, "exit": 5, "waypoint": 4, "portal": 3, "chest": 2, "shrine": 1}
+        priority = {"quest": 6, "exit_up": 5, "exit_dn": 5, "exit": 5, "waypoint": 4, "portal": 3, "chest": 2, "shrine": 1}
         for pu in self._reader.preset_units:
             if pu.area_id != player_area:
                 continue
@@ -366,7 +578,12 @@ class FullscreenOverlay(QWidget):
                     room.world_y <= pu.y < room.world_y + room.world_h):
                     key = (room.x, room.y)
                     if pu.unit_type == PRESET_TYPE_TILE:
-                        cat = "exit"
+                        if pu.dest_area_id and pu.dest_area_id < player_area:
+                            cat = "exit_up"
+                        elif pu.dest_area_id and pu.dest_area_id > player_area:
+                            cat = "exit_dn"
+                        else:
+                            cat = "exit"
                     else:
                         cat = classify_object(pu.txt_file_no)
                     if cat != "other":
@@ -382,6 +599,8 @@ class FullscreenOverlay(QWidget):
         room_colors = {
             "quest":    (QColor(255, 0, 255, 255),  QColor(200, 0, 200, 200)),
             "exit":     (QColor(255, 255, 0, 255),  QColor(200, 200, 0, 180)),
+            "exit_up":  (QColor(100, 255, 100, 255), QColor(60, 200, 60, 180)),
+            "exit_dn":  (QColor(255, 140, 40, 255),  QColor(200, 100, 20, 180)),
             "waypoint": (QColor(0, 220, 255, 255),  QColor(0, 150, 200, 180)),
             "portal":   (QColor(200, 100, 255, 255),QColor(150, 60, 200, 180)),
             "chest":    (QColor(255, 200, 0, 255),  QColor(200, 150, 0, 160)),
@@ -421,16 +640,17 @@ class FullscreenOverlay(QWidget):
                 continue
 
             if pu.unit_type == PRESET_TYPE_TILE:
+                label, color = _exit_label_and_color(player_area, pu.dest_area_id)
                 s = 7
-                painter.setPen(QPen(C.EXIT, 2.5))
-                painter.setBrush(QBrush(QColor(255, 255, 0, 220)))
+                painter.setPen(QPen(color, 2.5))
+                painter.setBrush(QBrush(QColor(color.red(), color.green(), color.blue(), 220)))
                 path = QPainterPath()
                 path.moveTo(psx, psy - s); path.lineTo(psx + s, psy)
                 path.lineTo(psx, psy + s); path.lineTo(psx - s, psy)
                 path.closeSubpath()
                 painter.drawPath(path)
                 painter.setFont(self._font_small)
-                painter.drawText(QPointF(psx + s + 2, psy + 3), "Exit")
+                painter.drawText(QPointF(psx + s + 2, psy + 3), label)
             elif pu.unit_type == 2:
                 cat = classify_object(pu.txt_file_no)
                 if cat == "waypoint":
@@ -560,11 +780,16 @@ class FullscreenOverlay(QWidget):
         diff = DIFFICULTY_NAMES.get(p.difficulty, "?")
         painter.drawText(QPointF(x0, y0 + 14), f"{p.name or '---'}  [{diff}]")
 
-        # 2줄
+        # 2줄: Area 이름 + alvl
         painter.setFont(self._font)
         area = AREA_NAMES.get(p.area_id, f"Area {p.area_id}")
         boss = BOSS_AREAS.get(p.area_id, "")
-        txt = f"Act{p.act+1} {area}" + (f" [{boss}]" if boss else "")
+        alvl = AREA_LEVELS_HELL.get(p.area_id, 0) if p.difficulty == 2 else 0
+        txt = f"Act{p.act+1} {area}"
+        if alvl:
+            txt += f" [alvl {alvl}]"
+        if boss:
+            txt += f" [{boss}]"
         painter.drawText(QPointF(x0, y0 + 30), txt)
 
         # 3줄
